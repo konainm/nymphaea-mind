@@ -1,45 +1,45 @@
 /* ==========================================================================
    Nymphaea Mind — Botanical Editorial Design System
-   Morning Mist (Light) & Twilight Pond (Dark)
+   Warm Cream & Lotus Rose (Light) / Espresso & Dusk Lotus (Dark)
    ========================================================================== */
 
 :root {
-  --bg: #f8f5f0;
+  --bg: #fbf7f0;
   --bg-elevated: #ffffff;
-  --bg-subtle: #f1ede4;
-  --bg-tint: #e8f0eb;
-  --bg-warm: #f6ebe3;
+  --bg-subtle: #f3ece2;
+  --bg-tint: #f9e8eb;
+  --bg-warm: #f5e8e1;
 
-  --ink: #1e2823;
-  --ink-secondary: #4e5e56;
-  --ink-muted: #6e7d75;
+  --ink: #362520;
+  --ink-secondary: #5e4942;
+  --ink-muted: #7d675f;
 
-  --accent: #395c4e;
-  --accent-hover: #2c493d;
-  --accent-soft: #dfece5;
+  --accent: #984757;
+  --accent-hover: #7d3745;
+  --accent-soft: #f6dfe4;
   --accent-ink: #ffffff;
 
-  --clay: #b57756;
-  --clay-soft: #f5e7de;
+  --clay: #b96b78;
+  --clay-soft: #f8e5e8;
 
-  --border: #e5ded2;
-  --border-strong: #cfc5b5;
+  --border: #e8ddd2;
+  --border-strong: #d4c5b7;
 
-  --status-confirmed-bg: #e4f3eb;
-  --status-confirmed-ink: #225c40;
-  --status-pending-bg: #fbf2de;
+  --status-confirmed-bg: #e5f2ea;
+  --status-confirmed-ink: #24593e;
+  --status-pending-bg: #fbf1dc;
   --status-pending-ink: #805712;
-  --status-cancelled-bg: #fbeaea;
-  --status-cancelled-ink: #8b3333;
-  --status-completed-bg: #e7f0f8;
-  --status-completed-ink: #2b5070;
+  --status-cancelled-bg: #fbe9eb;
+  --status-cancelled-ink: #8b333b;
+  --status-completed-bg: #efe9f5;
+  --status-completed-ink: #4f3968;
 
-  --danger: #9e3838;
-  --danger-bg: #fbeaea;
+  --danger: #9e3842;
+  --danger-bg: #fbe9eb;
 
-  --shadow-sm: 0 2px 10px rgba(30, 40, 35, 0.04);
-  --shadow-md: 0 12px 32px rgba(30, 40, 35, 0.07);
-  --shadow-lg: 0 24px 56px rgba(30, 40, 35, 0.11);
+  --shadow-sm: 0 2px 10px rgba(54, 37, 32, 0.05);
+  --shadow-md: 0 12px 32px rgba(54, 37, 32, 0.08);
+  --shadow-lg: 0 24px 56px rgba(54, 37, 32, 0.12);
 
   --radius-sm: 10px;
   --radius-md: 16px;
@@ -55,47 +55,49 @@
 }
 
 [data-theme="dark"] {
-  --bg: #111816;
-  --bg-elevated: #18221f;
-  --bg-subtle: #1f2b27;
-  --bg-tint: #20312b;
-  --bg-warm: #2a231e;
+  --bg: #171213;
+  --bg-elevated: #21191b;
+  --bg-subtle: #2a2022;
+  --bg-tint: #312125;
+  --bg-warm: #2d2220;
 
-  --ink: #eff3f0;
-  --ink-secondary: #b5c3bc;
-  --ink-muted: #8a9b92;
+  --ink: #f6eee8;
+  --ink-secondary: #cbbcb6;
+  --ink-muted: #9d8c86;
 
-  --accent: #8cb6a0;
-  --accent-hover: #a2c7b3;
-  --accent-soft: #22352e;
-  --accent-ink: #0f1815;
+  --accent: #e599a5;
+  --accent-hover: #f0aeb8;
+  --accent-soft: #382328;
+  --accent-ink: #1c1214;
 
-  --clay: #d99f7f;
-  --clay-soft: #312620;
+  --clay: #d68c96;
+  --clay-soft: #332124;
 
-  --border: #283631;
-  --border-strong: #394c45;
+  --border: #36292c;
+  --border-strong: #4c3a3e;
 
-  --status-confirmed-bg: #1b3629;
+  --status-confirmed-bg: #1c3528;
   --status-confirmed-ink: #92d4b1;
   --status-pending-bg: #362c18;
   --status-pending-ink: #e5c176;
-  --status-cancelled-bg: #381e20;
-  --status-cancelled-ink: #ea9a9a;
-  --status-completed-bg: #1c2e3d;
-  --status-completed-ink: #9cc6ea;
+  --status-cancelled-bg: #3b1e23;
+  --status-cancelled-ink: #ee9ca6;
+  --status-completed-bg: #2a2235;
+  --status-completed-ink: #c5b2e0;
 
-  --danger: #e28686;
-  --danger-bg: #381e20;
+  --danger: #e48690;
+  --danger-bg: #3b1e23;
 
-  --shadow-sm: 0 2px 12px rgba(0, 0, 0, 0.25);
-  --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.35);
-  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.45);
+  --shadow-sm: 0 2px 12px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.38);
+  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.48);
 }
 
 /* ---- Base & Reset ---- */
 
-*, *::before, *::after {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
@@ -131,7 +133,10 @@ a:hover {
   color: var(--accent-hover);
 }
 
-h1, h2, h3, h4 {
+h1,
+h2,
+h3,
+h4 {
   font-family: var(--font-serif);
   font-weight: 600;
   line-height: 1.18;
@@ -140,10 +145,23 @@ h1, h2, h3, h4 {
   color: var(--ink);
 }
 
-h1 { font-size: clamp(2.35rem, 4.4vw, 3.6rem); }
-h2 { font-size: clamp(1.8rem, 3vw, 2.5rem); }
-h3 { font-size: clamp(1.3rem, 2vw, 1.6rem); }
-h4 { font-size: 1.15rem; font-family: var(--font-sans); font-weight: 600; }
+h1 {
+  font-size: clamp(2.35rem, 4.4vw, 3.6rem);
+}
+
+h2 {
+  font-size: clamp(1.8rem, 3vw, 2.5rem);
+}
+
+h3 {
+  font-size: clamp(1.3rem, 2vw, 1.6rem);
+}
+
+h4 {
+  font-size: 1.15rem;
+  font-family: var(--font-sans);
+  font-weight: 600;
+}
 
 p {
   margin: 0 0 1rem;
@@ -1281,9 +1299,20 @@ p:last-child {
   transition: width 220ms ease, background 220ms ease;
 }
 
-.strength-weak { width: 30%; background: var(--danger); }
-.strength-fair { width: 65%; background: var(--clay); }
-.strength-strong { width: 100%; background: var(--accent); }
+.strength-weak {
+  width: 30%;
+  background: var(--danger);
+}
+
+.strength-fair {
+  width: 65%;
+  background: var(--clay);
+}
+
+.strength-strong {
+  width: 100%;
+  background: var(--accent);
+}
 
 .alert {
   padding: 13px 16px;
@@ -1768,15 +1797,30 @@ p:last-child {
   margin: 24px 0;
 }
 
-.mt-sm { margin-top: 10px; }
-.mt-md { margin-top: 20px; }
-.mt-lg { margin-top: 32px; }
-.mb-sm { margin-bottom: 10px; }
-.mb-md { margin-bottom: 20px; }
+.mt-sm {
+  margin-top: 10px;
+}
+
+.mt-md {
+  margin-top: 20px;
+}
+
+.mt-lg {
+  margin-top: 32px;
+}
+
+.mb-sm {
+  margin-bottom: 10px;
+}
+
+.mb-md {
+  margin-bottom: 20px;
+}
 
 /* ---- Responsive ---- */
 
 @media (max-width: 980px) {
+
   .hero-grid,
   .nilofer-feature-grid,
   .scheduler-layout,
@@ -1854,7 +1898,10 @@ p:last-child {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
