@@ -1,4 +1,4 @@
-"""Comprehensive Functional & Security Test Suite for Nymphia Mind."""
+"""Comprehensive Functional & Security Test Suite for Nymphaea Mind."""
 
 from __future__ import annotations
 
@@ -17,9 +17,9 @@ from pathlib import Path
 
 # Point tests at an isolated temporary database before importing server
 _TMP_DIR = tempfile.TemporaryDirectory()
-os.environ["NYMPHIA_DB_PATH"] = str(Path(_TMP_DIR.name) / "test_nymphia.db")
-os.environ["NYMPHIA_SECRET_KEY"] = "test-signing-key-with-sufficient-entropy-1234567890"
-os.environ["NYMPHIA_DATA_KEY"] = "test-data-encryption-key-with-sufficient-entropy-987654"
+os.environ["NYMPHAEA_DB_PATH"] = str(Path(_TMP_DIR.name) / "test_nymphaea.db")
+os.environ["NYMPHAEA_SECRET_KEY"] = "test-signing-key-with-sufficient-entropy-1234567890"
+os.environ["NYMPHAEA_DATA_KEY"] = "test-data-encryption-key-with-sufficient-entropy-987654"
 
 import server  # noqa: E402
 from backend.database import get_connection  # noqa: E402
@@ -85,7 +85,7 @@ class TestClient:
         return data
 
 
-class NymphiaMindTestSuite(unittest.TestCase):
+class NymphaeaMindTestSuite(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.httpd = server.create_server(host="127.0.0.1", port=0)
@@ -128,7 +128,7 @@ class NymphiaMindTestSuite(unittest.TestCase):
         c = TestClient(self.base_url)
         status, _, headers, raw = c.request("GET", "/")
         self.assertEqual(status, 200)
-        self.assertIn("Nymphia Mind", raw.decode("utf-8"))
+        self.assertIn("Nymphaea Mind", raw.decode("utf-8"))
         csp = headers.get("Content-Security-Policy", "")
         self.assertIn("default-src 'self'", csp)
         self.assertNotIn("unsafe-inline", csp)
@@ -185,7 +185,7 @@ class NymphiaMindTestSuite(unittest.TestCase):
             "/api/auth/setup-practitioner",
             {
                 "fullName": "Nilofer Z.",
-                "email": "nilofer@nymphiamind.test",
+                "email": "nilofer@nymphaeamind.test",
                 "password": "calm-water-lily-practice-2026!",
             },
         )
@@ -389,7 +389,7 @@ class NymphiaMindTestSuite(unittest.TestCase):
         st, _, _, _ = prac.request(
             "POST",
             "/api/auth/login",
-            {"email": "nilofer@nymphiamind.test", "password": "calm-water-lily-practice-2026!"},
+            {"email": "nilofer@nymphaeamind.test", "password": "calm-water-lily-practice-2026!"},
         )
         self.assertEqual(st, 200)
 
@@ -398,7 +398,7 @@ class NymphiaMindTestSuite(unittest.TestCase):
             "POST",
             "/api/practitioner/profile",
             {
-                "headline": "Clinical Therapist & Founder — Nymphia Mind",
+                "headline": "Clinical Therapist & Founder — Nymphaea Mind",
                 "linkedin_url": "https://www.linkedin.com/in/nilofer-z-825605184/",
             },
         )
@@ -407,7 +407,7 @@ class NymphiaMindTestSuite(unittest.TestCase):
         st_pub, pub_data, _, _ = prac.request("GET", "/api/practice")
         self.assertEqual(st_pub, 200)
         self.assertEqual(
-            pub_data["profile"]["headline"], "Clinical Therapist & Founder — Nymphia Mind"
+            pub_data["profile"]["headline"], "Clinical Therapist & Founder — Nymphaea Mind"
         )
 
         # Block a future date and verify zero open slots on that date
@@ -436,7 +436,7 @@ class NymphiaMindTestSuite(unittest.TestCase):
         for route in ("/", "/about", "/schedule", "/my-sessions", "/mindfulness", "/practitioner"):
             st, _, _, raw = c.request("GET", route)
             self.assertEqual(st, 200, f"SPA route {route} failed")
-            self.assertIn("Nymphia Mind", raw.decode("utf-8"))
+            self.assertIn("Nymphaea Mind", raw.decode("utf-8"))
 
         for asset in ("/css/styles.css", "/js/app.js", "/assets/emblem.jpg", "/assets/hero-sanctuary.jpg", "/assets/practice-space.jpg"):
             st, _, _, raw = c.request("GET", asset)

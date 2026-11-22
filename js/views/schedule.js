@@ -911,7 +911,7 @@ export function renderScheduleView(ctx) {
             onChange: (e) => { state.form.consentAccepted = e.target.checked; },
           }),
           el('span', {
-            text: `I understand Nymphia Mind online scheduling is for non-emergency therapy appointments, and I agree to the ${scheduling.cancellationNoticeHours ?? 24}-hour rescheduling notice policy.`,
+            text: `I understand Nymphaea Mind online scheduling is for non-emergency therapy appointments, and I agree to the ${scheduling.cancellationNoticeHours ?? 24}-hour rescheduling notice policy.`,
           }),
         ]),
       ])
@@ -966,7 +966,7 @@ export function renderScheduleView(ctx) {
           {
             href: `/api/client/appointments/${encodeURIComponent(String(appt.id))}/ics`,
             className: 'btn btn-primary',
-            download: `nymphia-mind-${appt.referenceCode}.ics`,
+            download: `nymphaea-mind-${appt.referenceCode}.ics`,
           },
           [svgIcon('calendar', 16), ' Download .ics Calendar Invite']
         ),

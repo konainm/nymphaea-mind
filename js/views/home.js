@@ -124,17 +124,17 @@ export function renderHomeView(ctx) {
     nextSlotValue.textContent = 'Openings available online';
   }
 
-  // ---- What Is Nymphia Mind? ----
+  // ---- What Is Nymphaea Mind? ----
   root.appendChild(
     el('section', { className: 'section' }, [
       el('div', { className: 'container' }, [
         el('div', { className: 'section-header' }, [
-          el('span', { className: 'eyebrow', text: 'What Is Nymphia Mind?' }),
+          el('span', { className: 'eyebrow', text: 'What Is Nymphaea Mind?' }),
           el('h2', { text: 'Grounded mental health care, inspired by stillness and resilience.' }),
           el('p', {
             className: 'lead',
             text:
-              'Named after Nymphaea—the water lily that roots steadily beneath the surface and opens calmly toward light—Nymphia Mind is Nilofer’s private therapy practice built around warmth, clarity, and evidence-informed care.',
+              'Named after Nymphaea—the water lily that roots steadily beneath the surface and opens calmly toward light—Nymphaea Mind is Nilofer’s private therapy practice built around warmth, clarity, and evidence-informed care.',
           }),
         ]),
         el('div', { className: 'grid-3' }, [
@@ -159,7 +159,7 @@ export function renderHomeView(ctx) {
             el('h3', { text: 'Support Beyond the Session' }),
             el('p', {
               text:
-                'While ongoing therapy with Nilofer is at the heart of Nymphia Mind, you also have optional guided breathing and grounding exercises available anytime between sessions.',
+                'While ongoing therapy with Nilofer is at the heart of Nymphaea Mind, you also have optional guided breathing and grounding exercises available anytime between sessions.',
             }),
           ]),
         ]),

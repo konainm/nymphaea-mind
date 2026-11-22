@@ -244,9 +244,9 @@ export function buildGoogleCalendarUrl(appt, practitionerName = 'Nilofer') {
       .replace(/\.\d{3}Z$/, 'Z');
   const params = new URLSearchParams({
     action: 'TEMPLATE',
-    text: `Nymphia Mind: ${appt.serviceName} with ${practitionerName}`,
+    text: `Nymphaea Mind: ${appt.serviceName} with ${practitionerName}`,
     dates: `${toGCalStamp(appt.slotStartUtc)}/${toGCalStamp(appt.slotEndUtc)}`,
-    details: `Therapy session at Nymphia Mind (${formatModality(appt.modality)}). Reference: ${appt.referenceCode}.`,
+    details: `Therapy session at Nymphaea Mind (${formatModality(appt.modality)}). Reference: ${appt.referenceCode}.`,
     location: formatModality(appt.modality),
   });
   return `https://calendar.google.com/calendar/render?${params.toString()}`;

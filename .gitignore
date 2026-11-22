@@ -7,4 +7,4 @@ data/
 *.db
 *.db-shm
 *.db-wal
-.nymphia_*
+.nymphaea_*

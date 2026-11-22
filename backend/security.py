@@ -1,4 +1,4 @@
-"""Security utilities for Nymphia Mind.
+"""Security utilities for Nymphaea Mind.
 
 Implements:
 - Multi-tiered secret resolution (env -> local 0600 file -> ephemeral CSPRNG + warning)
@@ -33,7 +33,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-logger = logging.getLogger("nymphia.security")
+logger = logging.getLogger("nymphaea.security")
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
@@ -48,8 +48,8 @@ COMMON_WEAK_PASSWORDS = frozenset(
         "qwertyuiop12",
         "letmein12345",
         "welcome12345",
-        "nymphiamind1",
-        "nymphiamind12",
+        "nymphaeamind1",
+        "nymphaeamind12",
         "therapy12345",
         "admin1234567",
         "changeme1234",
@@ -89,7 +89,7 @@ def _resolve_secret(env_var: str, filename: str) -> bytes:
             _SECRET_CACHE[env_var] = raw
             return raw
 
-        if os.getenv("NYMPHIA_ENV", "development").lower() == "production":
+        if os.getenv("NYMPHAEA_ENV", "development").lower() == "production":
             raise RuntimeError(
                 f"Required secret {env_var} is missing in production environment."
             )
@@ -130,17 +130,17 @@ def _resolve_secret(env_var: str, filename: str) -> bytes:
 
 def get_signing_key() -> bytes:
     """Return 32-byte HMAC signing key for CSRF tokens."""
-    return _resolve_secret("NYMPHIA_SECRET_KEY", ".nymphia_secret")
+    return _resolve_secret("NYMPHAEA_SECRET_KEY", ".nymphaea_secret")
 
 
 def get_encryption_key() -> bytes:
     """Return 32-byte AES-256-GCM key derived via HKDF-SHA256."""
-    master = _resolve_secret("NYMPHIA_DATA_KEY", ".nymphia_data_key")
+    master = _resolve_secret("NYMPHAEA_DATA_KEY", ".nymphaea_data_key")
     hkdf = HKDF(
         algorithm=hashes.SHA256(),
         length=32,
         salt=None,
-        info=b"nymphia-mind-aes256gcm-v1",
+        info=b"nymphaea-mind-aes256gcm-v1",
     )
     return hkdf.derive(master)
 
@@ -151,7 +151,7 @@ def encrypt_field(plaintext: str | None) -> str:
         return ""
     aesgcm = AESGCM(get_encryption_key())
     nonce = os.urandom(12)
-    ciphertext = aesgcm.encrypt(nonce, plaintext.encode("utf-8"), b"nymphia-field-v1")
+    ciphertext = aesgcm.encrypt(nonce, plaintext.encode("utf-8"), b"nymphaea-field-v1")
     return "enc:v1:" + base64.urlsafe_b64encode(nonce + ciphertext).decode("ascii")
 
 
@@ -167,7 +167,7 @@ def decrypt_field(token: str | None) -> str:
             return ""
         nonce, ciphertext = blob[:12], blob[12:]
         aesgcm = AESGCM(get_encryption_key())
-        plain = aesgcm.decrypt(nonce, ciphertext, b"nymphia-field-v1")
+        plain = aesgcm.decrypt(nonce, ciphertext, b"nymphaea-field-v1")
         return plain.decode("utf-8")
     except Exception:
         logger.error("Failed to decrypt protected field (integrity or key mismatch).")
@@ -270,18 +270,18 @@ def verify_signed_csrf_token(token: str, max_age_seconds: int = 28800) -> bool:
 def is_https_mode() -> bool:
     """Determine if HTTPS cookie hardening (__Host- + Secure) is enabled.
 
-    TODO(security): Always run behind TLS 1.2+ in production with NYMPHIA_HTTPS=1 so
+    TODO(security): Always run behind TLS 1.2+ in production with NYMPHAEA_HTTPS=1 so
     session and CSRF cookies carry both the __Host- prefix and the Secure flag.
     """
-    return os.getenv("NYMPHIA_HTTPS", "0") == "1"
+    return os.getenv("NYMPHAEA_HTTPS", "0") == "1"
 
 
 def session_cookie_name() -> str:
-    return "__Host-nymphia_session" if is_https_mode() else "nymphia_session"
+    return "__Host-nymphaea_session" if is_https_mode() else "nymphaea_session"
 
 
 def csrf_cookie_name() -> str:
-    return "__Host-nymphia_csrf" if is_https_mode() else "nymphia_csrf"
+    return "__Host-nymphaea_csrf" if is_https_mode() else "nymphaea_csrf"
 
 
 class RateLimiter:

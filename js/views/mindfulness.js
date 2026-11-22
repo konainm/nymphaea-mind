@@ -39,7 +39,7 @@ const GROUNDING_STEPS = [
 ];
 
 const MOODS = ['Grounded', 'Calm', 'Reflective', 'Anxious', 'Stretched Thin'];
-const LOCAL_JOURNAL_KEY = 'nymphia_local_reflections_v1';
+const LOCAL_JOURNAL_KEY = 'nymphaea_local_reflections_v1';
 
 function playSingingBowlChime(audioCtxRef) {
   try {

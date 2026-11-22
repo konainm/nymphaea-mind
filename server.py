@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Nymphia Mind — Private Therapy Practice & Full Scheduling Server.
+"""Nymphaea Mind — Private Therapy Practice & Full Scheduling Server.
 
 Runs on 127.0.0.1 (never 0.0.0.0 by default) using Python 3.12 standard library + cryptography.
 Enforces strict security controls:
@@ -85,7 +85,7 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
-logger = logging.getLogger("nymphia.server")
+logger = logging.getLogger("nymphaea.server")
 
 ROOT_DIR = Path(__file__).resolve().parent
 STATIC_ALLOWED_DIRS = frozenset({"assets", "css", "js"})
@@ -211,8 +211,8 @@ def _serialize_appointment_for_practitioner(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-class NymphiaHandler(BaseHTTPRequestHandler):
-    server_version = "NymphiaMind/1.0"
+class NymphaeaHandler(BaseHTTPRequestHandler):
+    server_version = "NymphaeaMind/1.0"
     sys_version = ""
 
     def log_message(self, format: str, *args: Any) -> None:
@@ -544,7 +544,7 @@ class NymphiaHandler(BaseHTTPRequestHandler):
             # authenticated sessions + CSRF + RBAC/ownership checks.
 
             if method == "GET" and path == "/api/health":
-                self._send_json({"status": "ok", "service": "nymphia-mind"})
+                self._send_json({"status": "ok", "service": "nymphaea-mind"})
                 return
 
             if method == "GET" and path == "/api/auth/csrf":
@@ -1297,7 +1297,7 @@ class NymphiaHandler(BaseHTTPRequestHandler):
         self._send_security_headers(is_api=True)
         self.send_header("Content-Type", "text/calendar; charset=utf-8")
         self.send_header(
-            "Content-Disposition", f'attachment; filename="nymphia-mind-{safe_ref}.ics"'
+            "Content-Disposition", f'attachment; filename="nymphaea-mind-{safe_ref}.ics"'
         )
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -1773,11 +1773,11 @@ def create_server(host: str = "127.0.0.1", port: int = 8080) -> ThreadingHTTPSer
     if host not in ("127.0.0.1", "localhost", "::1"):
         raise ValueError("Server must bind strictly to localhost / 127.0.0.1.")
     init_db()
-    return ThreadingHTTPServer((host, port), NymphiaHandler)
+    return ThreadingHTTPServer((host, port), NymphaeaHandler)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Nymphia Mind Therapy Scheduling Server")
+    parser = argparse.ArgumentParser(description="Nymphaea Mind Therapy Scheduling Server")
     parser.add_argument("--port", type=int, default=int(os.getenv("PORT", "8080")))
     parser.add_argument(
         "--init-practitioner",
@@ -1791,15 +1791,15 @@ def main() -> None:
         return
 
     server = create_server(host="127.0.0.1", port=args.port)
-    logger.info("Nymphia Mind server running at http://127.0.0.1:%d", args.port)
+    logger.info("Nymphaea Mind server running at http://127.0.0.1:%d", args.port)
     if not is_https_mode():
         logger.info(
-            "Running in local HTTP mode. Set NYMPHIA_HTTPS=1 behind TLS 1.2+ in production for __Host- Secure cookies."
+            "Running in local HTTP mode. Set NYMPHAEA_HTTPS=1 behind TLS 1.2+ in production for __Host- Secure cookies."
         )
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        logger.info("Shutting down Nymphia Mind server...")
+        logger.info("Shutting down Nymphaea Mind server...")
     finally:
         server.server_close()
 

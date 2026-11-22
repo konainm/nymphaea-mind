@@ -357,7 +357,7 @@ export function renderPortalView(ctx) {
             {
               href: `/api/client/appointments/${encodeURIComponent(String(appt.id))}/ics`,
               className: 'btn btn-secondary btn-sm',
-              download: `nymphia-mind-${appt.referenceCode}.ics`,
+              download: `nymphaea-mind-${appt.referenceCode}.ics`,
             },
             [svgIcon('calendar', 14), ' Download .ics']
           ),

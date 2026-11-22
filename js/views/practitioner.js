@@ -156,7 +156,7 @@ export function renderPractitionerView(ctx) {
           className: 'input',
           required: true,
           autocomplete: 'email',
-          placeholder: 'nilofer@nymphiamind.com',
+          placeholder: 'nilofer@nymphaeamind.com',
           value: state.authForm.email,
           onInput: (e) => { state.authForm.email = e.target.value; },
         }),
@@ -348,7 +348,7 @@ export function renderPractitionerView(ctx) {
             {
               href: `/api/client/appointments/${encodeURIComponent(String(appt.id))}/ics`,
               className: 'btn btn-secondary btn-sm',
-              download: `nymphia-mind-${appt.referenceCode}.ics`,
+              download: `nymphaea-mind-${appt.referenceCode}.ics`,
             },
             ['Download .ics']
           ),

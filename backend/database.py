@@ -1,4 +1,4 @@
-"""SQLite database initialization and parameterized query layer for Nymphia Mind.
+"""SQLite database initialization and parameterized query layer for Nymphaea Mind.
 
 Security guarantees:
 - All SQL queries use strict parameterization (?) — zero string concatenation.
@@ -19,13 +19,13 @@ from typing import Any
 
 from backend.security import DATA_DIR
 
-DEFAULT_DB_PATH = DATA_DIR / "nymphia_mind.db"
+DEFAULT_DB_PATH = DATA_DIR / "nymphaea_mind.db"
 
 DEFAULT_PROFILE: dict[str, Any] = {
     "practitioner_name": "Nilofer Z.",
     "display_name": "Nilofer",
-    "practice_name": "Nymphia Mind",
-    "headline": "Therapist & Founder of Nymphia Mind",
+    "practice_name": "Nymphaea Mind",
+    "headline": "Therapist & Founder of Nymphaea Mind",
     "credentials": "Mental Health Clinician · Private Therapy Practice",
     "location": "Telehealth & Private Practice Sessions",
     "linkedin_url": "https://www.linkedin.com/in/nilofer-z-825605184/",
@@ -35,14 +35,14 @@ DEFAULT_PROFILE: dict[str, Any] = {
         "erasing where you have been—it asks only for steady light, safety, and space to unfold."
     ),
     "intro_summary": (
-        "Nymphia Mind is Nilofer's private mental health practice—a calm, grounded space "
+        "Nymphaea Mind is Nilofer's private mental health practice—a calm, grounded space "
         "for thoughtful psychotherapy, emotional self-understanding, and lasting personal growth."
     ),
     "bio_paragraphs": [
         (
             "Starting therapy can feel vulnerable, especially when you are already carrying "
             "the weight of anxiety, burnout, life transitions, or unspoken grief. I founded "
-            "Nymphia Mind to offer a warm, unhurried therapeutic space where you do not have "
+            "Nymphaea Mind to offer a warm, unhurried therapeutic space where you do not have "
             "to perform strength or rush toward quick fixes."
         ),
         (
@@ -93,7 +93,7 @@ DEFAULT_PROFILE: dict[str, Any] = {
     "credentials_timeline": [
         {
             "period": "Private Practice",
-            "title": "Founder & Clinician — Nymphia Mind",
+            "title": "Founder & Clinician — Nymphaea Mind",
             "detail": (
                 "Providing individual therapy, introductory consultations, and integrative "
                 "mental wellness support."
@@ -192,7 +192,7 @@ def utc_now_iso() -> str:
 
 
 def get_db_path() -> Path:
-    custom = os.getenv("NYMPHIA_DB_PATH", "").strip()
+    custom = os.getenv("NYMPHAEA_DB_PATH", "").strip()
     if custom:
         return Path(custom)
     return DEFAULT_DB_PATH

@@ -15,7 +15,7 @@ export function renderAboutView(ctx) {
           el('div', { className: 'practice-photo-frame' }, [
             el('img', {
               src: '/assets/practice-space.jpg',
-              alt: 'Nymphia Mind private consultation studio corner',
+              alt: 'Nymphaea Mind private consultation studio corner',
               className: 'practice-photo',
             }),
             el('div', { className: 'monogram-badge' }, [

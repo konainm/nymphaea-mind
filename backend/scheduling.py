@@ -1,4 +1,4 @@
-"""Timezone-aware scheduling engine & atomic appointment booking for Nymphia Mind."""
+"""Timezone-aware scheduling engine & atomic appointment booking for Nymphaea Mind."""
 
 from __future__ import annotations
 
@@ -545,24 +545,24 @@ def generate_appointment_ics(conn: sqlite3.Connection, appt: dict[str, Any]) -> 
     modality_label = (
         "Private Telehealth Video Session"
         if appt["modality"] == "telehealth"
-        else f"In-Person Session ({profile.get('location', 'Nymphia Mind')})"
+        else f"In-Person Session ({profile.get('location', 'Nymphaea Mind')})"
     )
-    summary = f"Nymphia Mind: {appt['service_name']} with {profile.get('display_name', 'Nilofer')}"
+    summary = f"Nymphaea Mind: {appt['service_name']} with {profile.get('display_name', 'Nilofer')}"
     description = (
-        f"Therapy session with {profile.get('practitioner_name', 'Nilofer Z.')} at Nymphia Mind.\n"
+        f"Therapy session with {profile.get('practitioner_name', 'Nilofer Z.')} at Nymphaea Mind.\n"
         f"Reference Code: {appt['reference_code']}\n"
         f"Format: {modality_label}\n"
-        "Manage or reschedule anytime inside your Nymphia Mind Client Portal."
+        "Manage or reschedule anytime inside your Nymphaea Mind Client Portal."
     )
 
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
-        "PRODID:-//Nymphia Mind//Therapy Scheduling//EN",
+        "PRODID:-//Nymphaea Mind//Therapy Scheduling//EN",
         "CALSCALE:GREGORIAN",
         "METHOD:PUBLISH",
         "BEGIN:VEVENT",
-        f"UID:{_ics_escape(appt['reference_code'])}@nymphiamind.local",
+        f"UID:{_ics_escape(appt['reference_code'])}@nymphaeamind.local",
         f"DTSTAMP:{stamp_dt.strftime('%Y%m%dT%H%M%SZ')}",
         f"DTSTART:{start_dt.strftime('%Y%m%dT%H%M%SZ')}",
         f"DTEND:{end_dt.strftime('%Y%m%dT%H%M%SZ')}",

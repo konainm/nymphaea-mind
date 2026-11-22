@@ -1,1 +1,1 @@
-"""Nymphia Mind backend package."""
+"""Nymphaea Mind backend package."""

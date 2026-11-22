@@ -8,12 +8,12 @@ import { renderPractitionerView } from './views/practitioner.js';
 import { renderScheduleView } from './views/schedule.js';
 
 const ROUTES = {
-  '/': { title: 'Nymphia Mind — Private Therapy Practice & Scheduling', render: renderHomeView },
-  '/about': { title: 'Meet Nilofer | Nymphia Mind', render: renderAboutView },
-  '/schedule': { title: 'Schedule Therapy | Nymphia Mind', render: renderScheduleView },
-  '/my-sessions': { title: 'My Sessions | Nymphia Mind', render: renderPortalView },
-  '/mindfulness': { title: 'Mindfulness Extras | Nymphia Mind', render: renderMindfulnessView },
-  '/practitioner': { title: 'Practitioner Portal | Nymphia Mind', render: renderPractitionerView },
+  '/': { title: 'Nymphaea Mind — Private Therapy Practice & Scheduling', render: renderHomeView },
+  '/about': { title: 'Meet Nilofer | Nymphaea Mind', render: renderAboutView },
+  '/schedule': { title: 'Schedule Therapy | Nymphaea Mind', render: renderScheduleView },
+  '/my-sessions': { title: 'My Sessions | Nymphaea Mind', render: renderPortalView },
+  '/mindfulness': { title: 'Mindfulness Extras | Nymphaea Mind', render: renderMindfulnessView },
+  '/practitioner': { title: 'Practitioner Portal | Nymphaea Mind', render: renderPractitionerView },
 };
 
 const appState = {
@@ -46,7 +46,7 @@ function initThemeToggle() {
     const next = current === 'dark' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', next);
     try {
-      window.localStorage.setItem('nymphia_theme', next);
+      window.localStorage.setItem('nymphaea_theme', next);
     } catch {
       // ignore storage errors
     }
@@ -222,7 +222,7 @@ async function bootstrap() {
     if (root) {
       root.replaceChildren(
         el('div', { className: 'surface-card not-found-card' }, [
-          el('h2', { text: 'Unable to reach Nymphia Mind server' }),
+          el('h2', { text: 'Unable to reach Nymphaea Mind server' }),
           el('p', { text: err.message || 'Please make sure the backend server is running and refresh the page.' }),
           el('button', {
             type: 'button',

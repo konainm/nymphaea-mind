@@ -1,5 +1,5 @@
 /**
- * Secure API Client for Nymphia Mind.
+ * Secure API Client for Nymphaea Mind.
  *
  * - Relies exclusively on server-set HttpOnly SameSite=Lax cookies (credentials: 'same-origin').
  * - Holds the CSRF token strictly in module memory — NEVER in localStorage or sessionStorage.
