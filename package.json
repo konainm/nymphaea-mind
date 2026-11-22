@@ -1,0 +1,18 @@
+{
+  "name": "nymphia-mind",
+  "version": "2.0.0",
+  "description": "Nymphia Mind — Nilofer's private mental health practice and full-stack therapy scheduling platform.",
+  "scripts": {
+    "start": "python3 server.py",
+    "init-practitioner": "python3 server.py --init-practitioner",
+    "test": "python3 -m unittest discover -s tests -v"
+  },
+  "keywords": [
+    "therapy",
+    "mental-health",
+    "scheduling",
+    "private-practice",
+    "mindfulness"
+  ],
+  "license": "ISC"
+}
