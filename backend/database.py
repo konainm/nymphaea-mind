@@ -4,6 +4,7 @@ Security guarantees:
 - All SQL queries use strict parameterization (?) — zero string concatenation.
 - Foreign keys and WAL mode enforced on every connection.
 - Partial UNIQUE index prevents double-booking active appointment slots at the DB level.
+- Safe idempotent schema migrations preserve existing local data.
 - TODO(security): For multi-instance production deployments, migrate to PostgreSQL with a
   dedicated least-privilege application role (no DDL/admin grants) authenticated via mTLS.
 """
@@ -22,12 +23,12 @@ from backend.security import DATA_DIR
 DEFAULT_DB_PATH = DATA_DIR / "nymphaea_mind.db"
 
 DEFAULT_PROFILE: dict[str, Any] = {
-    "practitioner_name": "Nilofer Z.",
+    "practitioner_name": "Nilofer Zafar",
     "display_name": "Nilofer",
     "practice_name": "Nymphaea Mind",
-    "headline": "Therapist & Founder of Nymphaea Mind",
-    "credentials": "Mental Health Clinician · Private Therapy Practice",
-    "location": "Telehealth & Private Practice Sessions",
+    "headline": "Psychotherapist · MA Psychology (Clinical)",
+    "credentials": "MA Psychology (Clinical)",
+    "location": "Online · Google Meet",
     "linkedin_url": "https://www.linkedin.com/in/nilofer-z-825605184/",
     "languages": ["English"],
     "philosophy_quote": (
@@ -35,95 +36,253 @@ DEFAULT_PROFILE: dict[str, Any] = {
         "erasing where you have been—it asks only for steady light, safety, and space to unfold."
     ),
     "intro_summary": (
-        "Nymphaea Mind is Nilofer's private mental health practice—a calm, grounded space "
-        "for thoughtful psychotherapy, emotional self-understanding, and lasting personal growth."
+        "Nymphaea Mind is Nilofer Zafar's private mental health practice—a grounded, "
+        "trauma-informed space for individual therapy, couples work, and clinical supervision "
+        "for early-career therapists."
     ),
     "bio_paragraphs": [
         (
-            "Starting therapy can feel vulnerable, especially when you are already carrying "
-            "the weight of anxiety, burnout, life transitions, or unspoken grief. I founded "
-            "Nymphaea Mind to offer a warm, unhurried therapeutic space where you do not have "
-            "to perform strength or rush toward quick fixes."
+            "Starting therapy can feel vulnerable, especially when you are carrying anxiety, "
+            "low moods, relationship strain, grief, or the lingering impact of trauma. With a "
+            "Master's degree in Clinical Psychology (MA Psychology), I founded Nymphaea Mind "
+            "to offer a warm, unhurried therapeutic space where you are met with genuine respect "
+            "and clinical depth."
         ),
         (
-            "My work is collaborative, compassionate, and tailored to your lived story. "
-            "Together, we explore emotional patterns with curiosity rather than judgment, "
-            "strengthen healthy boundaries, and build practical, evidence-informed tools "
-            "that support your nervous system in everyday life."
+            "My work draws from Person-Centred Therapy, Cognitive Behavioural Therapy (CBT), "
+            "Dialectical Behavioural Therapy (DBT), and Trauma-Informed Therapy. Together, we "
+            "tailor sessions to your emotional pace—exploring patterns with curiosity while "
+            "building practical, grounded skills for everyday life."
         ),
         (
-            "Whether this is your very first therapy conversation or you are returning to "
-            "deepen previous work, we move at a pace that honors your autonomy, cultural "
-            "context, and personal values. You can view my professional background on "
-            "LinkedIn or book a complimentary 15-minute intro consultation to see how "
-            "working together feels."
+            "Whether you are seeking individual support, navigating relationship dynamics as a "
+            "couple, or looking for reflective 1-on-1 supervision as an early-career therapist, "
+            "all sessions are held online via Google Meet in a warm, confidential setting."
         ),
     ],
     "approaches": [
         {
-            "title": "Person-Centered & Relational",
+            "title": "Person-Centred Therapy",
             "description": (
-                "Therapy begins with genuine safety and attunement. You are met as a whole "
-                "person—never reduced to a checklist of symptoms."
+                "A collaborative, non-judgmental relationship grounded in empathy, authenticity, "
+                "and unconditional positive regard—honoring your autonomy and lived voice."
             ),
         },
         {
-            "title": "Evidence-Informed & Practical",
+            "title": "Cognitive Behavioural Therapy (CBT)",
             "description": (
-                "Integrating cognitive, somatic, and mindfulness-based frameworks so insights "
-                "from our sessions translate into calmer days between appointments."
+                "Structured, evidence-based exploration of how thoughts, emotions, and patterns "
+                "interact, helping you interrupt anxious loops, OCD cycles, and self-criticism."
             ),
         },
         {
-            "title": "Trauma-Informed & Culturally Attuned",
+            "title": "Dialectical Behavioural Therapy (DBT)",
             "description": (
-                "Honoring your boundaries, nervous-system pacing, identity, and family or "
-                "cultural context without assumptions."
+                "Practical tools for emotional regulation, distress tolerance, mindfulness, and "
+                "interpersonal effectiveness when feelings feel intense or overwhelming."
+            ),
+        },
+        {
+            "title": "Trauma-Informed Therapy",
+            "description": (
+                "Paced, nervous-system-aware work focused on emotional safety, agency, grief "
+                "processing, and healing without pushing past your window of tolerance."
             ),
         },
     ],
     "specialties": [
-        "Anxiety & Overthinking",
-        "Stress, Burnout & Career Transitions",
-        "Healthy Boundaries & Relationships",
-        "Self-Worth & Identity Exploration",
-        "Life Transitions & Grief",
-        "Emotional Regulation & Mindfulness",
+        "Anxiety",
+        "Depression, sadness & low moods",
+        "Relationship concerns, attachment patterns & break-ups",
+        "Self-esteem, self-worth & self-criticism",
+        "Life transitions, identity & adjustment",
+        "Grief, loss & significant changes",
+        "Obsessive Compulsive Disorder (OCD)",
+    ],
+    "core_specializations": [
+        "Anxiety",
+        "Depression",
+        "Relationship concerns",
+        "Grief, loss and Trauma",
     ],
     "credentials_timeline": [
         {
-            "period": "Private Practice",
-            "title": "Founder & Clinician — Nymphaea Mind",
+            "period": "Qualification",
+            "title": "MA Psychology (Clinical)",
             "detail": (
-                "Providing individual therapy, introductory consultations, and integrative "
-                "mental wellness support."
+                "Master's training in Clinical Psychology, psychopathology, psychological "
+                "assessment, and evidence-based psychotherapeutic interventions."
             ),
         },
         {
-            "period": "Professional Profile",
-            "title": "Verified Career & Academic History on LinkedIn",
+            "period": "Private Practice",
+            "title": "Founder & Psychotherapist — Nymphaea Mind",
             "detail": (
-                "View Nilofer's full education, clinical training, and professional experience "
-                "on LinkedIn, or customize these entries directly inside the Practitioner Portal."
+                "Providing Individual Therapy (50 min), Couples Therapy (1 hr 15 min), and "
+                "1-on-1 Clinical Supervision for early-career therapists."
+            ),
+        },
+        {
+            "period": "Modalities",
+            "title": "Integrative Evidence-Based Practice",
+            "detail": (
+                "Person-Centred Therapy, Cognitive Behavioural Therapy (CBT), Dialectical "
+                "Behavioural Therapy (DBT), and Trauma-Informed Therapy."
             ),
         },
     ],
     "session_fee_note": (
-        "Introductory 15-minute consultations are complimentary. Full session rates, sliding-scale "
-        "availability, and superbill options are reviewed transparently during your consultation."
+        "All session fees are displayed transparently in Indian Rupees (₹) before booking. "
+        "Payments are accepted exclusively via Google Pay (GPay)."
     ),
+    "gpay_upi_id": "konain008@okicici",
+    "gpay_payee_name": "Nilofer Zafar — Nymphaea Mind",
+    "payment_methods": [
+        {
+            "id": "gpay",
+            "label": "Google Pay (GPay)",
+            "detail": "Pay securely via Google Pay (GPay) and submit your GPay Transaction / UTR ID to unlock live Google Calendar slot booking. Sessions are confirmed once payment is received.",
+        },
+    ],
+    "payment_confirmation_policy": (
+        "Complete your payment via Google Pay (GPay) and enter your GPay Transaction / UTR ID "
+        "to unlock the live Google Calendar booking schedule. Your appointment and Google Meet "
+        "invite are finalized once your GPay payment has been received and verified."
+    ),
+    "confidentiality_policy": {
+        "title": "Confidentiality Document, Informed Consent & Practice Terms",
+        "summary": (
+            "Your privacy and psychological safety are foundational to therapy at Nymphaea Mind. "
+            "Please review how confidentiality, scheduling, and cancellations work before confirming."
+        ),
+        "sections": [
+            {
+                "heading": "1. Confidentiality & Privacy",
+                "body": (
+                    "Everything you share in therapy—including your identity, attendance, and "
+                    "session discussions—is held in strict professional confidence. Pre-session "
+                    "notes and contact details are kept strictly private, and Google Calendar "
+                    "invites & reminders intentionally omit sensitive clinical details."
+                ),
+            },
+            {
+                "heading": "2. Ethical & Legal Limits to Confidentiality",
+                "body": (
+                    "Confidentiality may only be limited in rare situations required by ethics or "
+                    "law: (a) if there is an imminent risk of serious harm to yourself or another "
+                    "person, (b) suspected abuse or neglect of a child or vulnerable adult, or "
+                    "(c) when disclosure is explicitly required by a valid court order. Whenever "
+                    "safe and possible, any necessary step will be discussed with you transparently."
+                ),
+            },
+            {
+                "heading": "3. Payment, Cancellations & Rescheduling Policy",
+                "body": (
+                    "Session fees are displayed clearly prior to booking. Appointments may be "
+                    "rescheduled or cancelled with at least 24 hours advance notice without "
+                    "penalty. Late cancellations (under 24 hours) or missed sessions may be "
+                    "subject to the full session fee unless due to an unforeseen emergency."
+                ),
+            },
+            {
+                "heading": "4. Non-Emergency Care Notice",
+                "body": (
+                    "Scheduled outpatient therapy and online booking are not crisis or emergency "
+                    "services. If you are experiencing an immediate crisis or thoughts of self-harm, "
+                    "please reach out to local emergency services or a 24/7 crisis helpline right away."
+                ),
+            },
+        ],
+    },
+    "client_reviews": [
+        {
+            "quote": (
+                "Nilofer creates a space where I never felt rushed or judged. Working through my "
+                "anxiety and attachment patterns with her has genuinely changed how I show up in "
+                "my relationships."
+            ),
+            "author": "A. M.",
+            "context": "Individual Therapy Client · Online",
+        },
+        {
+            "quote": (
+                "We came to couples therapy feeling stuck in the same arguments. Nilofer helped "
+                "both of us feel heard and gave us practical tools we actually use between sessions."
+            ),
+            "author": "R. & S.",
+            "context": "Couples Therapy Clients · 75-min Sessions",
+        },
+        {
+            "quote": (
+                "Her 1-on-1 clinical supervision gave me the confidence, case-formulation clarity, "
+                "and trauma-informed lens I needed in my early years as a therapist."
+            ),
+            "author": "K. D.",
+            "context": "Early-Career Therapist · Clinical Supervision",
+        },
+    ],
+    "faqs": [
+        {
+            "q": "What happens in the first session?",
+            "a": "Your first session is a gentle, unhurried conversation focused on understanding what brings you to therapy, relevant background context, and what you hope feels different. We also review confidentiality, answer your questions, and collaboratively decide on a pace and approach that feels right for you.",
+        },
+        {
+            "q": "Do I need to know exactly what I want to talk about?",
+            "a": "Not at all. Many clients arrive feeling overwhelmed, unsure where to start, or simply knowing that something feels heavy. We can begin wherever you are—and even 'I don't know where to begin' is a completely valid starting point.",
+        },
+        {
+            "q": "How long is each session?",
+            "a": "Individual therapy sessions are 50 minutes, Couples Therapy sessions are 1 hour and 15 minutes (75 minutes), and 1-on-1 Supervision sessions for early-career therapists are 50 minutes.",
+        },
+        {
+            "q": "How often should I attend therapy?",
+            "a": "Most clients begin with weekly sessions to build steadiness and momentum, then move to bi-weekly or maintenance check-ins as things feel more grounded. Frequency is always decided collaboratively based on your goals and capacity.",
+        },
+        {
+            "q": "How are sessions conducted?",
+            "a": "All therapy and supervision sessions are conducted online via Google Meet so you can join comfortably from your own private space.",
+        },
+        {
+            "q": "What platform is used for sessions?",
+            "a": "All sessions are held via Google Meet, with a unique, private meeting link automatically generated and linked through Google Calendar once your appointment is confirmed.",
+        },
+        {
+            "q": "How much does therapy cost, and how do I pay?",
+            "a": "The exact session fee in Rupees (₹) is shown transparently in the Services section and before you book. Payments are accepted via Google Pay (GPay). Once you submit your GPay Transaction ID, the live Google Calendar schedule unlocks to choose your slot, and your booking is confirmed upon payment receipt.",
+        },
+        {
+            "q": "What is the cancellation and rescheduling policy?",
+            "a": "You can reschedule or cancel with at least 24 hours' advance notice using the instructions in your confirmation email so the slot can be opened for someone else. Changes made with less than 24 hours' notice may be billed at the session rate.",
+        },
+        {
+            "q": "Is what I share confidential?",
+            "a": "Yes. Everything shared in sessions and through your booking form is treated with strict clinical confidentiality, and automated calendar invites and reminders never include clinical details.",
+        },
+        {
+            "q": "Are there situations where confidentiality may need to be limited?",
+            "a": "Yes, in line with clinical ethics and legal obligations, confidentiality may be limited only if there is imminent risk of serious harm to yourself or someone else, suspected abuse or neglect of a child or vulnerable adult, or a legally binding court order.",
+        },
+        {
+            "q": "What if I am in crisis or need urgent help?",
+            "a": "Nymphaea Mind is an outpatient private practice and cannot provide 24/7 crisis or emergency intervention. If you are in immediate distress or unsafe, please contact emergency services right away: call Tele-MANAS (14416 / 1-800-891-4416) or Kiran (1800-599-0019), or visit your nearest emergency room.",
+        },
+        {
+            "q": "How do I know whether this therapist is the right fit?",
+            "a": "Therapeutic fit matters deeply. You can explore Nilofer's background, modalities (Person-Centred, CBT, DBT, Trauma-Informed), and client reflections here, and use your first session to notice whether you feel heard, respected, and comfortable—with zero obligation to continue if it doesn't feel like the right match.",
+        },
+    ],
 }
 
 DEFAULT_SERVICES: list[dict[str, Any]] = [
     {
-        "slug": "intro-consultation",
-        "name": "Complimentary Intro Consultation",
-        "duration_minutes": 15,
-        "fee_display": "Complimentary",
+        "slug": "individual-therapy",
+        "name": "Individual Therapy",
+        "duration_minutes": 50,
+        "fee_display": "₹2,000 · 50 min",
         "description": (
-            "A relaxed 15-minute video conversation with Nilofer to share what brings you to "
-            "therapy, ask questions about her approach, and explore whether working together "
-            "feels like the right fit."
+            "One-on-one 50-minute online psychotherapy via Google Meet tailored to anxiety, "
+            "depression, relationship concerns, self-esteem, life transitions, grief, trauma, "
+            "and OCD using Person-Centred, CBT, DBT, and Trauma-Informed approaches."
         ),
         "allows_telehealth": 1,
         "allows_in_person": 0,
@@ -131,47 +290,34 @@ DEFAULT_SERVICES: list[dict[str, Any]] = [
         "sort_order": 1,
     },
     {
-        "slug": "initial-intake",
-        "name": "Initial Therapy Intake & Assessment",
-        "duration_minutes": 60,
-        "fee_display": "$165 · 60 min",
+        "slug": "couples-therapy",
+        "name": "Couples Therapy",
+        "duration_minutes": 75,
+        "fee_display": "₹3,000 · 1 hr 15 min",
         "description": (
-            "Our first full therapeutic session together. We gently map your history, current "
-            "challenges, personal strengths, and intentions so we can shape a care plan that "
-            "fits your pace."
+            "Dedicated 1 hour 15 minute online relational therapy via Google Meet for partners "
+            "navigating communication cycles, attachment patterns, trust, transitions, or "
+            "emotional disconnection in a balanced, non-blaming space."
         ),
         "allows_telehealth": 1,
-        "allows_in_person": 1,
+        "allows_in_person": 0,
         "active": 1,
         "sort_order": 2,
     },
     {
-        "slug": "individual-therapy",
-        "name": "Individual Therapy Session",
+        "slug": "supervision-session",
+        "name": "Supervision Session (1-on-1)",
         "duration_minutes": 50,
-        "fee_display": "$145 · 50 min",
+        "fee_display": "₹1,800 · 50 min",
         "description": (
-            "Ongoing one-on-one psychotherapy dedicated to navigating anxiety, boundaries, "
-            "emotional overwhelm, relationship patterns, and sustainable personal growth."
+            "Individual online clinical supervision via Google Meet for early-career therapists "
+            "focusing on case formulation, ethical decision-making, therapeutic presence, and "
+            "trauma-informed practice development."
         ),
         "allows_telehealth": 1,
-        "allows_in_person": 1,
+        "allows_in_person": 0,
         "active": 1,
         "sort_order": 3,
-    },
-    {
-        "slug": "extended-therapy",
-        "name": "Extended Deep-Work Session",
-        "duration_minutes": 80,
-        "fee_display": "$215 · 80 min",
-        "description": (
-            "An unhurried 80-minute session designed for deeper reflective integration, "
-            "navigating major life transitions, or giving complex topics extra breathing room."
-        ),
-        "allows_telehealth": 1,
-        "allows_in_person": 1,
-        "active": 1,
-        "sort_order": 4,
     },
 ]
 
@@ -209,8 +355,15 @@ def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
     return conn
 
 
+def _ensure_column(conn: sqlite3.Connection, table: str, col_name: str, col_def: str) -> None:
+    """Safely add a column to an existing table if absent (allow-listed identifiers only)."""
+    existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if col_name not in existing:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")
+
+
 def init_db(db_path: Path | None = None) -> None:
-    """Create schema and seed initial practice configuration if empty."""
+    """Create schema, run idempotent migrations, and seed initial practice configuration."""
     conn = get_connection(db_path)
     try:
         conn.executescript(
@@ -298,6 +451,16 @@ def init_db(db_path: Path | None = None) -> None:
                 intake_notes_enc TEXT NOT NULL DEFAULT '',
                 practitioner_notes_enc TEXT NOT NULL DEFAULT '',
                 cancellation_reason TEXT NOT NULL DEFAULT '',
+                payment_status TEXT NOT NULL DEFAULT 'pending',
+                payment_method TEXT NOT NULL DEFAULT '',
+                payment_reference TEXT NOT NULL DEFAULT '',
+                confidentiality_accepted INTEGER NOT NULL DEFAULT 0,
+                confidentiality_accepted_at TEXT NOT NULL DEFAULT '',
+                google_event_id TEXT NOT NULL DEFAULT '',
+                google_event_link TEXT NOT NULL DEFAULT '',
+                google_sync_status TEXT NOT NULL DEFAULT 'not_configured',
+                session_link TEXT NOT NULL DEFAULT '',
+                reminder_opt_in INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
@@ -311,19 +474,194 @@ def init_db(db_path: Path | None = None) -> None:
 
             CREATE INDEX IF NOT EXISTS idx_appointments_time_status
                 ON appointments(slot_start_utc, status);
+
+            CREATE TABLE IF NOT EXISTS google_calendar_config (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                enabled INTEGER NOT NULL DEFAULT 0,
+                calendar_id TEXT NOT NULL DEFAULT 'primary',
+                host_email TEXT NOT NULL DEFAULT '',
+                appointment_schedule_url TEXT NOT NULL DEFAULT 'https://calendar.app.google/UC29q9EmHEpd1AXb6',
+                auth_mode TEXT NOT NULL DEFAULT 'oauth2' CHECK (auth_mode IN ('oauth2', 'service_account')),
+                credentials_enc TEXT NOT NULL DEFAULT '',
+                confirm_only_after_payment INTEGER NOT NULL DEFAULT 0,
+                default_session_platform TEXT NOT NULL DEFAULT 'Google Meet',
+                fallback_meeting_url TEXT NOT NULL DEFAULT '',
+                send_calendar_invites INTEGER NOT NULL DEFAULT 1,
+                availability_mode TEXT NOT NULL DEFAULT 'auto',
+                availability_calendar_id TEXT NOT NULL DEFAULT '',
+                availability_keyword TEXT NOT NULL DEFAULT 'Available,Open,Therapy Hours',
+                ical_availability_url_enc TEXT NOT NULL DEFAULT '',
+                ical_busy_url_enc TEXT NOT NULL DEFAULT '',
+                poll_interval_seconds INTEGER NOT NULL DEFAULT 60,
+                last_sync_at TEXT NOT NULL DEFAULT '',
+                last_sync_status TEXT NOT NULL DEFAULT 'never',
+                last_sync_error TEXT NOT NULL DEFAULT '',
+                synced_window_count INTEGER NOT NULL DEFAULT 0,
+                synced_busy_count INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS calendar_sync_windows (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source TEXT NOT NULL,
+                external_event_id TEXT NOT NULL DEFAULT '',
+                summary TEXT NOT NULL DEFAULT '',
+                start_utc TEXT NOT NULL,
+                end_utc TEXT NOT NULL,
+                synced_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_sync_windows_time
+                ON calendar_sync_windows(start_utc, end_utc);
+
+            CREATE TABLE IF NOT EXISTS calendar_sync_busy (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source TEXT NOT NULL,
+                external_event_id TEXT NOT NULL DEFAULT '',
+                start_utc TEXT NOT NULL,
+                end_utc TEXT NOT NULL,
+                synced_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_sync_busy_time
+                ON calendar_sync_busy(start_utc, end_utc);
+
+            CREATE TABLE IF NOT EXISTS appointment_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                service_id INTEGER REFERENCES services(id),
+                full_name TEXT NOT NULL,
+                email TEXT NOT NULL,
+                phone_enc TEXT NOT NULL DEFAULT '',
+                client_timezone TEXT NOT NULL,
+                preferred_windows TEXT NOT NULL,
+                reason_enc TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'reviewed', 'scheduled', 'declined')),
+                practitioner_reply TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_appointment_requests_status ON appointment_requests(status, created_at);
+
+            CREATE TABLE IF NOT EXISTS payment_submissions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                payment_code TEXT NOT NULL UNIQUE,
+                service_id INTEGER NOT NULL REFERENCES services(id),
+                full_name TEXT NOT NULL,
+                email TEXT NOT NULL,
+                phone_enc TEXT NOT NULL,
+                pronouns TEXT NOT NULL DEFAULT '',
+                intake_notes_enc TEXT NOT NULL DEFAULT '',
+                payment_method TEXT NOT NULL DEFAULT 'gpay' CHECK (payment_method = 'gpay'),
+                gpay_transaction_id TEXT NOT NULL,
+                amount_display TEXT NOT NULL,
+                confidentiality_accepted INTEGER NOT NULL DEFAULT 1,
+                status TEXT NOT NULL DEFAULT 'submitted' CHECK (status IN ('submitted', 'verified', 'rejected')),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_payment_submissions_status
+                ON payment_submissions(status, created_at);
+
+            CREATE TABLE IF NOT EXISTS notifications_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                appointment_id INTEGER REFERENCES appointments(id) ON DELETE CASCADE,
+                kind TEXT NOT NULL,
+                recipient_masked TEXT NOT NULL,
+                subject TEXT NOT NULL,
+                body_preview TEXT NOT NULL,
+                scheduled_for_utc TEXT NOT NULL,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_notifications_appt ON notifications_log(appointment_id, status);
             """
         )
+
+        # Idempotent column upgrades for pre-existing databases
+        _ensure_column(conn, "appointments", "payment_status", "TEXT NOT NULL DEFAULT 'pending'")
+        _ensure_column(conn, "appointments", "payment_method", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "appointments", "payment_reference", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "appointments", "confidentiality_accepted", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "appointments", "confidentiality_accepted_at", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "appointments", "google_event_id", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "appointments", "google_event_link", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "appointments", "google_sync_status", "TEXT NOT NULL DEFAULT 'not_configured'")
+        _ensure_column(conn, "appointments", "session_link", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "appointments", "reminder_opt_in", "INTEGER NOT NULL DEFAULT 1")
+        _ensure_column(conn, "google_calendar_config", "host_email", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(
+            conn,
+            "google_calendar_config",
+            "appointment_schedule_url",
+            "TEXT NOT NULL DEFAULT 'https://calendar.app.google/UC29q9EmHEpd1AXb6'",
+        )
+        _ensure_column(conn, "google_calendar_config", "availability_mode", "TEXT NOT NULL DEFAULT 'auto'")
+        _ensure_column(conn, "google_calendar_config", "availability_calendar_id", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(
+            conn,
+            "google_calendar_config",
+            "availability_keyword",
+            "TEXT NOT NULL DEFAULT 'Available,Open,Therapy Hours'",
+        )
+        _ensure_column(conn, "google_calendar_config", "ical_availability_url_enc", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "google_calendar_config", "ical_busy_url_enc", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "google_calendar_config", "poll_interval_seconds", "INTEGER NOT NULL DEFAULT 60")
+        _ensure_column(conn, "google_calendar_config", "last_sync_at", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "google_calendar_config", "last_sync_status", "TEXT NOT NULL DEFAULT 'never'")
+        _ensure_column(conn, "google_calendar_config", "last_sync_error", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "google_calendar_config", "synced_window_count", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "google_calendar_config", "synced_busy_count", "INTEGER NOT NULL DEFAULT 0")
 
         conn.execute("BEGIN IMMEDIATE;")
         now = utc_now_iso()
 
-        if not conn.execute("SELECT 1 FROM practitioner_profile WHERE id = 1").fetchone():
+        prof_row = conn.execute("SELECT profile_json FROM practitioner_profile WHERE id = 1").fetchone()
+        if not prof_row:
             conn.execute(
                 "INSERT INTO practitioner_profile (id, profile_json, updated_at) VALUES (1, ?, ?)",
                 (json.dumps(DEFAULT_PROFILE), now),
             )
+        else:
+            # Upgrade legacy placeholder profile if untouched (practitioner_name == "Nilofer Z.")
+            try:
+                existing_prof = json.loads(prof_row["profile_json"])
+                if existing_prof.get("practitioner_name") == "Nilofer Z.":
+                    conn.execute(
+                        "UPDATE practitioner_profile SET profile_json = ?, updated_at = ? WHERE id = 1",
+                        (json.dumps(DEFAULT_PROFILE), now),
+                    )
+            except json.JSONDecodeError:
+                pass
 
-        if not conn.execute("SELECT 1 FROM services LIMIT 1").fetchone():
+        # Upgrade legacy placeholder services cleanly if no appointments exist yet
+        appt_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM appointments").fetchone()["cnt"]
+        existing_slugs = {r["slug"] for r in conn.execute("SELECT slug FROM services").fetchall()}
+        if not existing_slugs:
+            for svc in DEFAULT_SERVICES:
+                conn.execute(
+                    """
+                    INSERT INTO services (
+                        slug, name, duration_minutes, fee_display, description,
+                        allows_telehealth, allows_in_person, active, sort_order
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        svc["slug"],
+                        svc["name"],
+                        svc["duration_minutes"],
+                        svc["fee_display"],
+                        svc["description"],
+                        svc["allows_telehealth"],
+                        svc["allows_in_person"],
+                        svc["active"],
+                        svc["sort_order"],
+                    ),
+                )
+        elif appt_cnt == 0 and existing_slugs == {
+            "intro-consultation",
+            "initial-intake",
+            "individual-therapy",
+            "extended-therapy",
+        }:
+            conn.execute("DELETE FROM services")
             for svc in DEFAULT_SERVICES:
                 conn.execute(
                     """
@@ -359,7 +697,19 @@ def init_db(db_path: Path | None = None) -> None:
                     max_advance_days, cancellation_notice_hours, slot_interval_minutes, updated_at
                 ) VALUES (1, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                ("America/New_York", 15, 4, 60, 24, 30, now),
+                ("Asia/Kolkata", 15, 4, 60, 24, 30, now),
+            )
+
+        if not conn.execute("SELECT 1 FROM google_calendar_config WHERE id = 1").fetchone():
+            conn.execute(
+                """
+                INSERT INTO google_calendar_config (
+                    id, enabled, calendar_id, host_email, appointment_schedule_url,
+                    auth_mode, credentials_enc, confirm_only_after_payment,
+                    default_session_platform, fallback_meeting_url, send_calendar_invites, updated_at
+                ) VALUES (1, 0, 'primary', '', 'https://calendar.app.google/UC29q9EmHEpd1AXb6', 'oauth2', '', 0, 'Google Meet', '', 1, ?)
+                """,
+                (now,),
             )
 
         conn.execute("COMMIT;")
@@ -388,7 +738,7 @@ def get_scheduling_settings(conn: sqlite3.Connection) -> dict[str, Any]:
     row = conn.execute("SELECT * FROM scheduling_settings WHERE id = 1").fetchone()
     if not row:
         return {
-            "timezone": "America/New_York",
+            "timezone": "Asia/Kolkata",
             "buffer_minutes": 15,
             "min_notice_hours": 4,
             "max_advance_days": 60,

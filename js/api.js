@@ -49,7 +49,7 @@ async function request(path, { method = 'GET', body = null } = {}) {
   }
 
   if (!response.ok) {
-    const err = new Error(payload.error || 'Request could not be completed.');
+    const err = new Error(payload.error || payload.message || 'Request could not be completed.');
     err.status = response.status;
     throw err;
   }
@@ -86,6 +86,22 @@ export async function fetchDayAvailability({ serviceId, date, tz, excludeId }) {
   return request(`/api/availability/day?${params.toString()}`);
 }
 
+export async function fetchNextAvailability({ serviceId, tz }) {
+  const params = new URLSearchParams({
+    serviceId: String(serviceId),
+    tz,
+  });
+  return request(`/api/availability/next?${params.toString()}`);
+}
+
+export async function submitAppointmentRequest(payload) {
+  return request('/api/appointment-requests', { method: 'POST', body: payload });
+}
+
+export async function submitGpayPayment(payload) {
+  return request('/api/payment-submissions', { method: 'POST', body: payload });
+}
+
 export async function registerClient({ fullName, email, password }) {
   return request('/api/auth/register', {
     method: 'POST',
@@ -111,6 +127,10 @@ export async function setupPractitioner({ fullName, email, password }) {
     method: 'POST',
     body: { fullName, email, password },
   });
+}
+
+export async function bookDirectAppointment(payload) {
+  return request('/api/appointments/book', { method: 'POST', body: payload });
 }
 
 export async function bookAppointment(payload) {
@@ -151,6 +171,32 @@ export async function practitionerUpdateAppointment(id, payload) {
     method: 'POST',
     body: payload,
   });
+}
+
+export async function practitionerConfirmPayment(id, payload = {}) {
+  return request(`/api/practitioner/appointments/${encodeURIComponent(String(id))}/confirm-payment`, {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export async function practitionerUpdateTimeRequest(id, payload) {
+  return request(`/api/practitioner/appointment-requests/${encodeURIComponent(String(id))}/status`, {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export async function practitionerSaveGoogleCalendar(payload) {
+  return request('/api/practitioner/google-calendar', { method: 'POST', body: payload });
+}
+
+export async function practitionerTestGoogleCalendar() {
+  return request('/api/practitioner/google-calendar/test', { method: 'POST', body: {} });
+}
+
+export async function practitionerSyncGoogleCalendarNow() {
+  return request('/api/practitioner/google-calendar/sync-now', { method: 'POST', body: {} });
 }
 
 export async function practitionerSaveAvailability(payload) {

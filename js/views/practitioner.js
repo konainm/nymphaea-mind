@@ -2,19 +2,27 @@ import {
   fetchPractitionerDashboard,
   loginAccount,
   practitionerAddBlock,
+  practitionerConfirmPayment,
   practitionerRemoveBlock,
   practitionerSaveAvailability,
+  practitionerSaveGoogleCalendar,
   practitionerSaveProfile,
   practitionerSaveService,
+  practitionerTestGoogleCalendar,
   practitionerUpdateAppointment,
+  practitionerUpdateTimeRequest,
   setupPractitioner,
 } from '../api.js';
 import {
   el,
   evaluatePasswordStrength,
+  formatGoogleSyncStatus,
   formatModality,
+  formatPaymentStatus,
   formatSlotDateTime,
+  safeHttpsUrl,
   showToast,
+  svgIcon,
   timezoneOptions,
   WEEKDAY_NAMES,
 } from '../ui.js';
@@ -29,11 +37,14 @@ export function renderPractitionerView(ctx) {
     activeTab: 'bookings',
     statusFilter: 'upcoming',
     revealedIds: new Set(),
+    revealedReqIds: new Set(),
     loading: false,
     dashboard: null,
     error: '',
-    authForm: { fullName: 'Nilofer Z.', email: '', password: '' },
+    authForm: { fullName: 'Nilofer Zafar', email: '', password: '' },
     submitting: false,
+    gcalTestMsg: '',
+    gcalTestOk: null,
   };
 
   async function loadDashboard() {
@@ -79,8 +90,8 @@ export function renderPractitionerView(ctx) {
       el('p', {
         className: 'mb-md',
         text: isSetup
-          ? 'Initialize Nilofer’s private Practitioner Portal account. Once created, first-time setup is permanently locked for security.'
-          : 'Sign in with Nilofer’s practitioner credentials to manage bookings, availability, services, and her public bio.',
+          ? 'Initialize Nilofer Zafar’s private Practitioner Portal account. Once created, first-time setup is permanently locked for security.'
+          : 'Sign in with Nilofer’s practitioner credentials to manage bookings, Google Calendar sync, time requests, availability, services, and bio.',
       })
     );
 
@@ -212,28 +223,34 @@ export function renderPractitionerView(ctx) {
       if (state.statusFilter === 'upcoming') {
         return (a.status === 'confirmed' || a.status === 'pending') && a.slotEndUtc >= nowIso;
       }
+      if (state.statusFilter === 'pending') return a.status === 'pending';
       if (state.statusFilter === 'all') return true;
       return a.status === state.statusFilter;
     });
 
     const wrap = el('div', {});
     wrap.appendChild(
-      el('div', { className: 'segmented-control mb-md' }, [
-        { k: 'upcoming', label: 'Upcoming' },
-        { k: 'all', label: `All (${appts.length})` },
-        { k: 'completed', label: 'Completed' },
-        { k: 'cancelled', label: 'Cancelled' },
-      ].map((f) =>
-        el('button', {
-          type: 'button',
-          className: state.statusFilter === f.k ? 'segmented-btn active' : 'segmented-btn',
-          text: f.label,
-          onClick: () => {
-            state.statusFilter = f.k;
-            render();
-          },
-        })
-      ))
+      el(
+        'div',
+        { className: 'segmented-control mb-md' },
+        [
+          { k: 'upcoming', label: 'Upcoming' },
+          { k: 'pending', label: 'Pending Payment' },
+          { k: 'all', label: `All (${appts.length})` },
+          { k: 'completed', label: 'Completed' },
+          { k: 'cancelled', label: 'Cancelled' },
+        ].map((f) =>
+          el('button', {
+            type: 'button',
+            className: state.statusFilter === f.k ? 'segmented-btn active' : 'segmented-btn',
+            text: f.label,
+            onClick: () => {
+              state.statusFilter = f.k;
+              render();
+            },
+          })
+        )
+      )
     );
 
     if (!filtered.length) {
@@ -247,11 +264,13 @@ export function renderPractitionerView(ctx) {
 
     const list = el('div', { className: 'appointment-list' });
     for (const appt of filtered) {
-      const pracTz = state.dashboard.settings.timezone || 'America/New_York';
+      const pracTz = state.dashboard.settings.timezone || 'Asia/Kolkata';
       const formatted = formatSlotDateTime(appt.slotStartUtc, pracTz);
       const revealed = state.revealedIds.has(appt.id);
+      const safeMeet = safeHttpsUrl(appt.sessionLink);
 
       let statusVal = appt.status;
+      let payStatusVal = appt.paymentStatus || 'pending';
       let notesVal = appt.practitionerNotes || '';
 
       const statusSel = el(
@@ -263,6 +282,18 @@ export function renderPractitionerView(ctx) {
         },
         ['confirmed', 'pending', 'completed', 'cancelled', 'no_show'].map((s) =>
           el('option', { value: s, text: s.replace('_', ' '), selected: s === appt.status })
+        )
+      );
+
+      const paySel = el(
+        'select',
+        {
+          className: 'select',
+          'aria-label': `Payment status for ${appt.referenceCode}`,
+          onChange: (e) => { payStatusVal = e.target.value; },
+        },
+        ['pending', 'paid', 'not_required', 'refunded'].map((ps) =>
+          el('option', { value: ps, text: formatPaymentStatus(ps), selected: ps === payStatusVal })
         )
       );
 
@@ -279,7 +310,8 @@ export function renderPractitionerView(ctx) {
             el('div', { className: 'chip-list mb-sm' }, [
               el('span', { className: `badge badge-status-${appt.status}`, text: appt.status.replace('_', ' ') }),
               el('span', { className: 'badge', text: appt.referenceCode }),
-              el('span', { className: 'badge badge-accent', text: formatModality(appt.modality) }),
+              el('span', { className: 'badge badge-accent', text: formatPaymentStatus(appt.paymentStatus) }),
+              el('span', { className: 'badge', text: formatGoogleSyncStatus(appt.googleSyncStatus) }),
             ]),
             el('h3', {
               text: `${appt.clientName}${appt.pronouns ? ` (${appt.pronouns})` : ''} — ${appt.serviceName}`,
@@ -304,12 +336,26 @@ export function renderPractitionerView(ctx) {
               ? `Email: ${appt.clientEmail} · Phone: ${appt.clientPhone}`
               : `Email: ${appt.clientEmailMasked} · Phone: ${appt.clientPhoneMasked}`,
           }),
-          el('span', { text: `Client TZ: ${appt.clientTimezone}` }),
+          el('span', { text: `Format: ${formatModality(appt.modality)} · Client TZ: ${appt.clientTimezone}` }),
+          appt.paymentMethod
+            ? el('span', {
+                text: `Payment Method: ${appt.paymentMethod}${appt.paymentReference ? ` (Ref: ${appt.paymentReference})` : ''}`,
+              })
+            : null,
+          safeMeet
+            ? el('span', {}, [
+                'Meet Link: ',
+                el('a', { href: safeMeet, target: '_blank', rel: 'noopener noreferrer' }, [
+                  'Open Video Room ',
+                  svgIcon('external', 12),
+                ]),
+              ])
+            : null,
         ]),
 
         appt.intakeNotes
           ? el('div', { className: 'notes-box' }, [
-              el('strong', { text: 'Client Intake Note: ' }),
+              el('strong', { text: 'Client Pre-Session Note (Encrypted): ' }),
               appt.intakeNotes,
             ])
           : null,
@@ -319,6 +365,10 @@ export function renderPractitionerView(ctx) {
             el('label', { className: 'form-label', text: 'Appointment Status' }),
             statusSel,
           ]),
+          el('div', { className: 'form-field' }, [
+            el('label', { className: 'form-label', text: 'Payment Status' }),
+            paySel,
+          ]),
           el('div', { className: 'form-field form-field-full' }, [
             el('label', { className: 'form-label', text: 'Private Clinical Notes (Encrypted)' }),
             notesArea,
@@ -326,14 +376,32 @@ export function renderPractitionerView(ctx) {
         ]),
 
         el('div', { className: 'btn-row' }, [
+          appt.status === 'pending' || appt.paymentStatus === 'pending'
+            ? el('button', {
+                type: 'button',
+                className: 'btn btn-primary btn-sm',
+                text: 'Confirm Payment & Sync to Google Calendar',
+                onClick: async () => {
+                  try {
+                    const res = await practitionerConfirmPayment(appt.id, {});
+                    const syncLabel = formatGoogleSyncStatus(res.appointment?.googleSyncStatus);
+                    showToast(`Payment confirmed (${appt.referenceCode}) · ${syncLabel}`);
+                    await loadDashboard();
+                  } catch (err) {
+                    showToast(err.message, 'error');
+                  }
+                },
+              })
+            : null,
           el('button', {
             type: 'button',
-            className: 'btn btn-primary btn-sm',
+            className: 'btn btn-secondary btn-sm',
             text: 'Save Status & Notes',
             onClick: async () => {
               try {
                 await practitionerUpdateAppointment(appt.id, {
                   status: statusVal,
+                  paymentStatus: payStatusVal,
                   practitionerNotes: notesVal,
                 });
                 showToast(`Updated ${appt.referenceCode}.`);
@@ -347,7 +415,7 @@ export function renderPractitionerView(ctx) {
             'a',
             {
               href: `/api/client/appointments/${encodeURIComponent(String(appt.id))}/ics`,
-              className: 'btn btn-secondary btn-sm',
+              className: 'btn btn-ghost btn-sm',
               download: `nymphaea-mind-${appt.referenceCode}.ics`,
             },
             ['Download .ics']
@@ -358,6 +426,378 @@ export function renderPractitionerView(ctx) {
     }
 
     wrap.appendChild(list);
+    return wrap;
+  }
+
+  function renderTimeRequestsTab() {
+    const reqs = state.dashboard.appointmentRequests || [];
+    const wrap = el('div', { className: 'appointment-list' });
+
+    if (!reqs.length) {
+      wrap.appendChild(
+        el('div', { className: 'surface-card-soft' }, [
+          el('p', {
+            text: 'No custom time requests yet. When clients cannot find a matching calendar slot, their requests will appear here.',
+          }),
+        ])
+      );
+      return wrap;
+    }
+
+    for (const req of reqs) {
+      const revealed = state.revealedReqIds.has(req.id);
+      let statusVal = req.status;
+      let replyVal = req.practitionerReply || '';
+
+      wrap.appendChild(
+        el('article', { className: 'surface-card appointment-card' }, [
+          el('div', { className: 'appointment-header' }, [
+            el('div', {}, [
+              el('div', { className: 'chip-list mb-sm' }, [
+                el('span', { className: 'badge badge-accent', text: req.status }),
+                el('span', { className: 'badge', text: req.serviceName }),
+                el('span', { className: 'badge', text: req.clientTimezone }),
+              ]),
+              el('h3', { text: req.fullName }),
+              el('p', { className: 'form-hint', text: `Submitted: ${req.createdAt}` }),
+            ]),
+            el('button', {
+              type: 'button',
+              className: 'btn btn-ghost btn-sm',
+              text: revealed ? 'Mask PII' : 'Reveal Contact',
+              onClick: () => {
+                if (revealed) state.revealedReqIds.delete(req.id);
+                else state.revealedReqIds.add(req.id);
+                render();
+              },
+            }),
+          ]),
+          el('div', { className: 'appointment-meta' }, [
+            el('span', {
+              text: revealed
+                ? `Email: ${req.email} · Phone: ${req.phone}`
+                : `Email: ${req.emailMasked} · Phone: ${req.phoneMasked}`,
+            }),
+          ]),
+          el('div', { className: 'notes-box' }, [
+            el('strong', { text: 'Preferred Time Windows: ' }),
+            req.preferredWindows,
+          ]),
+          req.reason
+            ? el('div', { className: 'notes-box' }, [
+                el('strong', { text: 'Optional Note (Encrypted): ' }),
+                req.reason,
+              ])
+            : null,
+          el('div', { className: 'form-grid mt-sm' }, [
+            el('div', { className: 'form-field' }, [
+              el('label', { className: 'form-label', text: 'Request Status' }),
+              el(
+                'select',
+                {
+                  className: 'select',
+                  onChange: (e) => { statusVal = e.target.value; },
+                },
+                ['new', 'reviewed', 'scheduled', 'declined'].map((st) =>
+                  el('option', { value: st, text: st, selected: st === statusVal })
+                )
+              ),
+            ]),
+            el('div', { className: 'form-field form-field-full' }, [
+              el('label', { className: 'form-label', text: 'Internal Follow-Up Note' }),
+              el('input', {
+                type: 'text',
+                className: 'input',
+                value: replyVal,
+                placeholder: 'e.g., Offered Thursday 6 PM IST via email',
+                onInput: (e) => { replyVal = e.target.value; },
+              }),
+            ]),
+          ]),
+          el('button', {
+            type: 'button',
+            className: 'btn btn-primary btn-sm',
+            text: 'Save Request Update',
+            onClick: async () => {
+              try {
+                await practitionerUpdateTimeRequest(req.id, {
+                  status: statusVal,
+                  practitionerReply: replyVal,
+                });
+                showToast('Time request updated.');
+                await loadDashboard();
+              } catch (err) {
+                showToast(err.message, 'error');
+              }
+            },
+          }),
+        ])
+      );
+    }
+    return wrap;
+  }
+
+  function renderGoogleCalendarTab() {
+    const gc = state.dashboard.googleCalendar || {};
+    const notifications = state.dashboard.notifications || [];
+    const draft = {
+      enabled: Boolean(gc.enabled),
+      calendarId: gc.calendarId || 'primary',
+      authMode: gc.authMode || 'oauth2',
+      confirmOnlyAfterPayment: Boolean(gc.confirmOnlyAfterPayment),
+      defaultSessionPlatform: gc.defaultSessionPlatform || 'Google Meet',
+      fallbackMeetingUrl: gc.fallbackMeetingUrl || '',
+      sendCalendarInvites: gc.sendCalendarInvites !== false,
+      oauthClientId: '',
+      oauthClientSecret: '',
+      oauthRefreshToken: '',
+      serviceAccountJson: '',
+      delegatedSubject: '',
+      clearCredentials: false,
+    };
+
+    const wrap = el('div', { className: 'appointment-list' });
+
+    const form = el('form', {
+      className: 'surface-card',
+      onSubmit: async (evt) => {
+        evt.preventDefault();
+        try {
+          await practitionerSaveGoogleCalendar(draft);
+          showToast('Google Calendar & payment confirmation settings saved.');
+          await refreshPractice();
+          await loadDashboard();
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      },
+    });
+
+    form.appendChild(el('h2', { text: 'Google Calendar API Integration (Option B)' }));
+    form.appendChild(
+      el('p', {
+        className: 'mb-md',
+        text: 'Connect Nilofer’s Google Calendar so live FreeBusy conflicts block booking slots automatically, confirmed bookings create private calendar events with Google Meet links, and reschedules/cancellations stay in sync. Credentials are encrypted with AES-256-GCM at rest.',
+      })
+    );
+
+    form.appendChild(
+      el('div', { className: 'alert alert-info mb-md' }, [
+        el('strong', {
+          text: gc.calendarConnected
+            ? 'Status: Google Calendar Sync Enabled & Credentials Configured'
+            : 'Status: Ready for Credentials (running on local SQLite calendar until enabled)',
+        }),
+        ` · Credential source: ${gc.credentialsSource || 'none'}`,
+      ])
+    );
+
+    if (state.gcalTestMsg) {
+      form.appendChild(
+        el('div', {
+          className: state.gcalTestOk ? 'alert alert-info mb-md' : 'alert alert-error mb-md',
+          role: 'status',
+          text: state.gcalTestMsg,
+        })
+      );
+    }
+
+    form.appendChild(
+      el('div', { className: 'form-grid' }, [
+        el('div', { className: 'form-field form-field-full' }, [
+          el('label', { className: 'checkbox-row' }, [
+            el('input', {
+              type: 'checkbox',
+              checked: draft.enabled,
+              onChange: (e) => { draft.enabled = e.target.checked; },
+            }),
+            el('strong', { text: 'Enable live Google Calendar FreeBusy & Event Sync' }),
+          ]),
+        ]),
+        el('div', { className: 'form-field form-field-full' }, [
+          el('label', { className: 'checkbox-row' }, [
+            el('input', {
+              type: 'checkbox',
+              checked: draft.confirmOnlyAfterPayment,
+              onChange: (e) => { draft.confirmOnlyAfterPayment = e.target.checked; },
+            }),
+            el('span', {
+              text: 'Confirm appointments & issue Google Meet link only after payment is confirmed (holds slot as Pending Payment until verified)',
+            }),
+          ]),
+        ]),
+        el('div', { className: 'form-field form-field-full' }, [
+          el('label', { className: 'checkbox-row' }, [
+            el('input', {
+              type: 'checkbox',
+              checked: draft.sendCalendarInvites,
+              onChange: (e) => { draft.sendCalendarInvites = e.target.checked; },
+            }),
+            el('span', {
+              text: 'Send privacy-conscious Google Calendar email invites & automatic 24h/1h reminders to clients',
+            }),
+          ]),
+        ]),
+        el('div', { className: 'form-field' }, [
+          el('label', { className: 'form-label', text: 'Google Calendar ID' }),
+          el('input', {
+            type: 'text',
+            className: 'input',
+            required: true,
+            value: draft.calendarId,
+            placeholder: 'primary or nilofer@yourdomain.com',
+            onInput: (e) => { draft.calendarId = e.target.value; },
+          }),
+        ]),
+        el('div', { className: 'form-field' }, [
+          el('label', { className: 'form-label', text: 'Authentication Mode' }),
+          el(
+            'select',
+            {
+              className: 'select',
+              onChange: (e) => {
+                draft.authMode = e.target.value;
+                oauthFields.classList.toggle('hidden', draft.authMode !== 'oauth2');
+                saFields.classList.toggle('hidden', draft.authMode !== 'service_account');
+              },
+            },
+            [
+              el('option', { value: 'oauth2', text: 'OAuth 2.0 Refresh Token (Recommended for Gmail/Meet)', selected: draft.authMode === 'oauth2' }),
+              el('option', { value: 'service_account', text: 'Google Service Account JSON (Workspace)', selected: draft.authMode === 'service_account' }),
+            ]
+          ),
+        ]),
+        el('div', { className: 'form-field' }, [
+          el('label', { className: 'form-label', text: 'Default Session Platform' }),
+          el('input', {
+            type: 'text',
+            className: 'input',
+            value: draft.defaultSessionPlatform,
+            placeholder: 'Google Meet',
+            onInput: (e) => { draft.defaultSessionPlatform = e.target.value; },
+          }),
+        ]),
+        el('div', { className: 'form-field' }, [
+          el('label', { className: 'form-label', text: 'Fallback Telehealth Meeting URL (optional https://)' }),
+          el('input', {
+            type: 'url',
+            className: 'input',
+            value: draft.fallbackMeetingUrl,
+            placeholder: 'https://meet.google.com/xxx-xxxx-xxx',
+            onInput: (e) => { draft.fallbackMeetingUrl = e.target.value; },
+          }),
+        ]),
+      ])
+    );
+
+    const oauthFields = el('div', { className: draft.authMode === 'oauth2' ? 'form-grid mt-md' : 'form-grid mt-md hidden' }, [
+      el('div', { className: 'form-field' }, [
+        el('label', { className: 'form-label', text: 'Google OAuth Client ID (leave blank to keep existing)' }),
+        el('input', {
+          type: 'text',
+          className: 'input',
+          placeholder: 'xxxx.apps.googleusercontent.com',
+          onInput: (e) => { draft.oauthClientId = e.target.value; },
+        }),
+      ]),
+      el('div', { className: 'form-field' }, [
+        el('label', { className: 'form-label', text: 'Google OAuth Client Secret' }),
+        el('input', {
+          type: 'password',
+          className: 'input',
+          autocomplete: 'off',
+          onInput: (e) => { draft.oauthClientSecret = e.target.value; },
+        }),
+      ]),
+      el('div', { className: 'form-field form-field-full' }, [
+        el('label', { className: 'form-label', text: 'Google OAuth Refresh Token' }),
+        el('input', {
+          type: 'password',
+          className: 'input',
+          autocomplete: 'off',
+          onInput: (e) => { draft.oauthRefreshToken = e.target.value; },
+        }),
+      ]),
+    ]);
+
+    const saFields = el('div', { className: draft.authMode === 'service_account' ? 'form-grid mt-md' : 'form-grid mt-md hidden' }, [
+      el('div', { className: 'form-field form-field-full' }, [
+        el('label', { className: 'form-label', text: 'Service Account JSON (encrypted at rest; leave blank to keep existing)' }),
+        el('textarea', {
+          className: 'textarea',
+          placeholder: '{"type":"service_account","client_email":"...","private_key":"-----BEGIN PRIVATE KEY-----..."}',
+          onInput: (e) => { draft.serviceAccountJson = e.target.value; },
+        }),
+      ]),
+      el('div', { className: 'form-field form-field-full' }, [
+        el('label', { className: 'form-label', text: 'Workspace Delegated Subject Email (optional, for Meet links)' }),
+        el('input', {
+          type: 'email',
+          className: 'input',
+          placeholder: 'nilofer@yourdomain.com',
+          onInput: (e) => { draft.delegatedSubject = e.target.value; },
+        }),
+      ]),
+    ]);
+
+    form.appendChild(oauthFields);
+    form.appendChild(saFields);
+
+    form.appendChild(
+      el('div', { className: 'btn-row mt-md' }, [
+        el('button', { type: 'submit', className: 'btn btn-primary', text: 'Save Google Calendar Settings' }),
+        el('button', {
+          type: 'button',
+          className: 'btn btn-secondary',
+          text: 'Test Google Calendar Connection',
+          onClick: async () => {
+            state.gcalTestMsg = 'Testing connection to Google Calendar API…';
+            state.gcalTestOk = true;
+            render();
+            try {
+              const res = await practitionerTestGoogleCalendar();
+              state.gcalTestOk = true;
+              state.gcalTestMsg = `${res.message} (${res.calendarSummary || ''})`;
+            } catch (err) {
+              state.gcalTestOk = false;
+              state.gcalTestMsg = err.message;
+            }
+            render();
+          },
+        }),
+      ])
+    );
+
+    wrap.appendChild(form);
+
+    // Privacy-Conscious Notifications & Reminders Outbox
+    const notifCard = el('div', { className: 'surface-card' }, [
+      el('h3', { text: `Recent Confirmation & Reminder Log (${notifications.length})` }),
+      el('p', {
+        className: 'form-hint mb-md',
+        text: 'All automatic confirmations and 24h/1h reminders omit sensitive clinical notes. Configure SMTP_HOST/SMTP_USER/SMTP_PASS environment variables for live email delivery.',
+      }),
+    ]);
+    if (!notifications.length) {
+      notifCard.appendChild(el('p', { className: 'form-hint', text: 'No confirmations or reminders logged yet.' }));
+    } else {
+      for (const n of notifications.slice(0, 15)) {
+        notifCard.appendChild(
+          el('div', { className: 'block-item' }, [
+            el('div', {}, [
+              el('strong', { text: n.subject }),
+              el('p', {
+                className: 'form-hint',
+                text: `${n.kind} · To: ${n.recipient_masked} · For: ${n.scheduled_for_utc}`,
+              }),
+            ]),
+            el('span', { className: 'badge badge-accent', text: n.status }),
+          ])
+        );
+      }
+    }
+    wrap.appendChild(notifCard);
+
     return wrap;
   }
 
@@ -738,7 +1178,7 @@ export function renderPractitionerView(ctx) {
               type: 'text',
               className: 'input',
               required: true,
-              placeholder: 'e.g., Couples Consultation',
+              placeholder: 'e.g., Couples Follow-up',
               onInput: (e) => { newSvc.name = e.target.value; },
             }),
           ]),
@@ -748,7 +1188,7 @@ export function renderPractitionerView(ctx) {
               type: 'text',
               className: 'input',
               required: true,
-              placeholder: 'e.g., $185 · 60 min',
+              placeholder: 'e.g., ₹2,500 / $45 · 50 min',
               onInput: (e) => { newSvc.fee_display = e.target.value; },
             }),
           ]),
@@ -815,6 +1255,7 @@ export function renderPractitionerView(ctx) {
       philosophy_quote: p.philosophy_quote || '',
       intro_summary: p.intro_summary || '',
       session_fee_note: p.session_fee_note || '',
+      payment_confirmation_policy: p.payment_confirmation_policy || '',
       bioText: (p.bio_paragraphs || []).join('\n\n'),
       specialtiesText: (p.specialties || []).join(', '),
       languagesText: (p.languages || []).join(', '),
@@ -848,6 +1289,7 @@ export function renderPractitionerView(ctx) {
             philosophy_quote: draft.philosophy_quote,
             intro_summary: draft.intro_summary,
             session_fee_note: draft.session_fee_note,
+            payment_confirmation_policy: draft.payment_confirmation_policy,
             bio_paragraphs,
             specialties,
             languages,
@@ -865,8 +1307,7 @@ export function renderPractitionerView(ctx) {
     form.appendChild(
       el('p', {
         className: 'mb-md',
-        text:
-          'Paste your exact credentials, bio, specialties, or LinkedIn summary here—changes update immediately on the Home and Meet Nilofer pages.',
+        text: 'Update your credentials, bio, areas of work, or payment confirmation wording—changes update immediately across the site.',
       })
     );
 
@@ -891,21 +1332,25 @@ export function renderPractitionerView(ctx) {
 
     form.appendChild(
       el('div', { className: 'form-grid' }, [
-        field('Full Name (e.g., Nilofer Z.)', 'practitioner_name'),
+        field('Full Name (e.g., Nilofer Zafar)', 'practitioner_name'),
         field('Short First Name (e.g., Nilofer)', 'display_name'),
         field('Headline', 'headline'),
-        field('Credentials / Licenses', 'credentials'),
+        field('Qualification / Credentials', 'credentials'),
         field('Practice Location / Format', 'location'),
         field('LinkedIn URL (https://...)', 'linkedin_url', { type: 'url' }),
         field('Languages (comma-separated)', 'languagesText'),
-        field('Specialties (comma-separated)', 'specialtiesText'),
+        field('Areas I Work With (comma-separated)', 'specialtiesText'),
         field('Home Page Introduction Summary', 'intro_summary', { full: true, multiline: true }),
         field('Philosophy Quote', 'philosophy_quote', { full: true, multiline: true }),
         field('Meet Nilofer Bio (separate paragraphs with a blank line)', 'bioText', {
           full: true,
           multiline: true,
         }),
-        field('Fees & Sliding Scale Note', 'session_fee_note', { full: true, multiline: true }),
+        field('Fees & Payment Note', 'session_fee_note', { full: true, multiline: true }),
+        field('Payment-to-Confirmation Explanation', 'payment_confirmation_policy', {
+          full: true,
+          multiline: true,
+        }),
       ])
     );
 
@@ -923,7 +1368,7 @@ export function renderPractitionerView(ctx) {
         el('h1', { text: 'Practitioner Portal' }),
         el('p', {
           className: 'lead',
-          text: 'Manage therapy bookings, weekly availability, time off, session offerings, and Nilofer’s public bio.',
+          text: 'Manage bookings, Google Calendar sync, payment confirmations, custom time requests, availability, services, and Nilofer’s bio.',
         }),
       ])
     );
@@ -952,8 +1397,8 @@ export function renderPractitionerView(ctx) {
           el('div', { className: 'stat-label', text: 'Upcoming Sessions' }),
         ]),
         el('div', { className: 'surface-card stat-card' }, [
-          el('div', { className: 'stat-value', text: String(stats.completedSessions) }),
-          el('div', { className: 'stat-label', text: 'Completed Sessions' }),
+          el('div', { className: 'stat-value', text: String(stats.openTimeRequests || 0) }),
+          el('div', { className: 'stat-label', text: 'Open Time Requests' }),
         ]),
         el('div', { className: 'surface-card stat-card' }, [
           el('div', { className: 'stat-value', text: String(stats.totalClients) }),
@@ -968,10 +1413,12 @@ export function renderPractitionerView(ctx) {
 
     const tabs = [
       { id: 'bookings', label: 'Bookings' },
-      { id: 'availability', label: 'Weekly Hours & Policies' },
+      { id: 'requests', label: `Time Requests (${stats.openTimeRequests || 0})` },
+      { id: 'gcal', label: 'Google Calendar & Payments' },
+      { id: 'availability', label: 'Weekly Hours' },
       { id: 'blocks', label: 'Blocked Dates' },
-      { id: 'services', label: 'Services & Rates' },
-      { id: 'profile', label: 'Edit Nilofer’s Bio' },
+      { id: 'services', label: 'Services & Fees' },
+      { id: 'profile', label: 'Edit Bio' },
     ];
     container.appendChild(
       el(
@@ -994,6 +1441,8 @@ export function renderPractitionerView(ctx) {
     );
 
     if (state.activeTab === 'bookings') container.appendChild(renderBookingsTab());
+    else if (state.activeTab === 'requests') container.appendChild(renderTimeRequestsTab());
+    else if (state.activeTab === 'gcal') container.appendChild(renderGoogleCalendarTab());
     else if (state.activeTab === 'availability') container.appendChild(renderAvailabilityTab());
     else if (state.activeTab === 'blocks') container.appendChild(renderBlocksTab());
     else if (state.activeTab === 'services') container.appendChild(renderServicesTab());

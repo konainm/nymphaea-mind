@@ -1,12 +1,13 @@
 /**
  * Safe DOM builders, accessible modal/toast primitives, SVG icon factory,
- * and timezone date formatters.
+ * URL allow-list validators, and timezone date formatters.
  *
  * Security: Strictly uses document.createElement / textContent / createElementNS.
  * NEVER uses innerHTML, outerHTML, insertAdjacentHTML, or native alert/confirm/prompt.
  */
 
 export const COMMON_TIMEZONES = [
+  'Asia/Kolkata',
   'America/New_York',
   'America/Chicago',
   'America/Denver',
@@ -17,7 +18,6 @@ export const COMMON_TIMEZONES = [
   'Europe/Paris',
   'Europe/Berlin',
   'Asia/Dubai',
-  'Asia/Kolkata',
   'Asia/Karachi',
   'Asia/Singapore',
   'Australia/Sydney',
@@ -33,6 +33,16 @@ export const WEEKDAY_NAMES = [
   'Saturday',
   'Sunday',
 ];
+
+export function safeHttpsUrl(url) {
+  if (typeof url !== 'string' || !url.trim()) return '';
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === 'https:' ? parsed.toString() : '';
+  } catch {
+    return '';
+  }
+}
 
 export function el(tag, attrs = {}, children = []) {
   const node = document.createElement(tag);
@@ -115,6 +125,11 @@ export function svgIcon(name, size = 18) {
     addPath('M23 7l-7 5 7 5V7zM14 5H3a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z');
   } else if (name === 'external') {
     addPath('M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3');
+  } else if (name === 'shield') {
+    addPath('M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z');
+  } else if (name === 'clock') {
+    addCircle(12, 12, 10);
+    addPath('M12 6v6l4 2');
   }
   return svg;
 }
@@ -184,7 +199,7 @@ export function closeModal() {
   }
 }
 
-export function getBrowserTimezone(fallback = 'America/New_York') {
+export function getBrowserTimezone(fallback = 'Asia/Kolkata') {
   try {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     return tz || fallback;
@@ -213,12 +228,54 @@ export function formatSlotDateTime(isoUtc, tz) {
       timeZone: tz,
       hour: 'numeric',
       minute: '2-digit',
-      timeZoneName: 'short',
     }).format(dt);
     return { datePart, timePart, full: `${datePart} · ${timePart}` };
   } catch {
     return { datePart: isoUtc, timePart: '', full: isoUtc };
   }
+}
+
+export function buildAppointmentIcsBlobUrl(appt, practitionerName = 'Nilofer Zafar') {
+  const esc = (v) =>
+    String(v || '')
+      .replace(/\\/g, '\\\\')
+      .replace(/;/g, '\\;')
+      .replace(/,/g, '\\,')
+      .replace(/\r?\n/g, '\\n');
+  const stamp = (iso) =>
+    new Date(iso)
+      .toISOString()
+      .replace(/[-:]/g, '')
+      .replace(/\.\d{3}Z$/, 'Z');
+  const safeMeet = safeHttpsUrl(appt.sessionLink);
+  const location = safeMeet || formatModality(appt.modality);
+  const descLines = [
+    `Appointment with ${practitionerName} at Nymphaea Mind.`,
+    `Reference Code: ${appt.referenceCode}`,
+    `Payment Status: ${formatPaymentStatus(appt.paymentStatus)}`,
+  ];
+  if (safeMeet) descLines.push(`Session Link: ${safeMeet}`);
+  const ics = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Nymphaea Mind//Therapy Scheduling//EN',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    'BEGIN:VEVENT',
+    `UID:${esc(appt.referenceCode)}@nymphaeamind.local`,
+    `DTSTAMP:${stamp(new Date().toISOString())}`,
+    `DTSTART:${stamp(appt.slotStartUtc)}`,
+    `DTEND:${stamp(appt.slotEndUtc)}`,
+    `SUMMARY:${esc(`Nymphaea Mind: ${appt.serviceName} with ${practitionerName}`)}`,
+    `LOCATION:${esc(location)}`,
+    `DESCRIPTION:${esc(descLines.join('\n'))}`,
+    `STATUS:${appt.status === 'confirmed' ? 'CONFIRMED' : 'TENTATIVE'}`,
+    'END:VEVENT',
+    'END:VCALENDAR',
+    '',
+  ].join('\r\n');
+  const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+  return URL.createObjectURL(blob);
 }
 
 export function formatShortDate(isoDate) {
@@ -232,22 +289,52 @@ export function formatShortDate(isoDate) {
   }).format(dt);
 }
 
-export function formatModality(modality) {
-  return modality === 'in_person' ? 'In-Person Office' : 'Telehealth Video';
+export function formatModality() {
+  return 'Online via Google Meet';
 }
 
-export function buildGoogleCalendarUrl(appt, practitionerName = 'Nilofer') {
+export function formatPaymentStatus(status) {
+  const map = {
+    paid: 'Payment Confirmed',
+    pending: 'Payment Pending',
+    not_required: 'No Payment Required',
+    refunded: 'Refunded',
+  };
+  return map[status] || String(status || 'Pending');
+}
+
+export function formatGoogleSyncStatus(status) {
+  const map = {
+    synced: 'Synced to Google Calendar',
+    pending_payment: 'Google Calendar Sync Pending Payment',
+    not_configured: 'Calendar Invite Ready (.ics / Google link)',
+    sync_failed: 'Google Calendar Retry Needed',
+    cancelled: 'Removed from Google Calendar',
+  };
+  return map[status] || String(status || '');
+}
+
+export function buildGoogleCalendarUrl(appt, practitionerName = 'Nilofer Zafar') {
   const toGCalStamp = (iso) =>
     new Date(iso)
       .toISOString()
       .replace(/[-:]/g, '')
       .replace(/\.\d{3}Z$/, 'Z');
+  const detailsParts = [
+    `Appointment at Nymphaea Mind (${formatModality(appt.modality)}).`,
+    `Reference: ${appt.referenceCode}.`,
+    `Payment Status: ${formatPaymentStatus(appt.paymentStatus)}.`,
+  ];
+  const safeMeet = safeHttpsUrl(appt.sessionLink);
+  if (safeMeet) {
+    detailsParts.push(`Session Link: ${safeMeet}`);
+  }
   const params = new URLSearchParams({
     action: 'TEMPLATE',
     text: `Nymphaea Mind: ${appt.serviceName} with ${practitionerName}`,
     dates: `${toGCalStamp(appt.slotStartUtc)}/${toGCalStamp(appt.slotEndUtc)}`,
-    details: `Therapy session at Nymphaea Mind (${formatModality(appt.modality)}). Reference: ${appt.referenceCode}.`,
-    location: formatModality(appt.modality),
+    details: detailsParts.join(' '),
+    location: safeMeet || formatModality(appt.modality),
   });
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }

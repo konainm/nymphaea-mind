@@ -1,40 +1,29 @@
-import { fetchDayAvailability, fetchMonthAvailability } from '../api.js';
-import { el, formatShortDate, getBrowserTimezone, svgIcon } from '../ui.js';
-
-function currentYearMonth(tz) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: tz,
-    year: 'numeric',
-    month: '2-digit',
-  }).formatToParts(new Date());
-  const y = parts.find((p) => p.type === 'year')?.value || String(new Date().getFullYear());
-  const m = parts.find((p) => p.type === 'month')?.value || String(new Date().getMonth() + 1).padStart(2, '0');
-  return `${y}-${m}`;
-}
-
-function nextMonthStr(ym) {
-  const [y, m] = ym.split('-').map(Number);
-  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
-}
+import { fetchNextAvailability } from '../api.js';
+import { el, formatShortDate, getBrowserTimezone, safeHttpsUrl, svgIcon } from '../ui.js';
 
 export function renderHomeView(ctx) {
   const { practice, navigate } = ctx;
   const profile = practice.profile;
   const services = practice.services || [];
+  const gcal = practice.googleCalendar || {};
   const root = el('div', { className: 'view-home' });
 
   // ---- Hero Section ----
+  const useLiveSyncedApi = Boolean(gcal.availabilitySynced);
   const nextSlotValue = el('span', {
     className: 'floating-slot-value',
-    text: 'Checking live availability…',
+    text: useLiveSyncedApi ? 'Checking live availability…' : 'View live open slots & book →',
   });
 
   const heroSection = el('section', { className: 'hero-section' }, [
     el('div', { className: 'container hero-grid' }, [
       el('div', { className: 'hero-text' }, [
-        el('span', { className: 'eyebrow', text: `${profile.practice_name} · Private Mental Health Practice` }),
+        el('span', {
+          className: 'eyebrow',
+          text: `${profile.practitioner_name} · ${profile.credentials}`,
+        }),
         el('h1', { className: 'hero-title' }, [
-          'A calm place to begin ',
+          'A calm, grounded space for ',
           el('em', { text: 'thoughtful therapy' }),
           ' with ',
           profile.display_name,
@@ -48,7 +37,7 @@ export function renderHomeView(ctx) {
           el('button', {
             type: 'button',
             className: 'btn btn-primary btn-lg',
-            text: 'Schedule Therapy',
+            text: 'Book a Session',
             onClick: () => navigate('/schedule'),
           }),
           el('button', {
@@ -59,9 +48,15 @@ export function renderHomeView(ctx) {
           }),
         ]),
         el('div', { className: 'hero-trust-row' }, [
-          el('span', { className: 'hero-trust-item' }, [svgIcon('lock', 15), 'Encrypted private intake']),
-          el('span', { className: 'hero-trust-item' }, [svgIcon('video', 15), 'Telehealth & in-person']),
-          el('span', { className: 'hero-trust-item' }, [svgIcon('calendar', 15), 'Real-time online booking']),
+          el('span', { className: 'hero-trust-item' }, [svgIcon('lock', 15), 'Confidential & private']),
+          el('span', { className: 'hero-trust-item' }, [
+            svgIcon('video', 15),
+            'Online via Google Meet',
+          ]),
+          el('span', { className: 'hero-trust-item' }, [
+            svgIcon('calendar', 15),
+            'Live Google Calendar booking',
+          ]),
         ]),
       ]),
 
@@ -73,116 +68,143 @@ export function renderHomeView(ctx) {
             className: 'hero-image',
           }),
         ]),
-        el('div', { className: 'floating-slot-card' }, [
-          el('span', { className: 'floating-pulse', 'aria-hidden': 'true' }),
-          el('div', {}, [
-            el('span', { className: 'floating-slot-label', text: 'Next Open Session' }),
-            nextSlotValue,
-          ]),
-        ]),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'floating-slot-card floating-slot-card-btn',
+            onClick: () => navigate('/schedule'),
+          },
+          [
+            el('span', { className: 'floating-pulse', 'aria-hidden': 'true' }),
+            el('div', {}, [
+              el('span', {
+                className: 'floating-slot-label',
+                text: useLiveSyncedApi ? 'Next Open Session' : 'Live Google Calendar',
+              }),
+              nextSlotValue,
+            ]),
+          ]
+        ),
       ]),
     ]),
   ]);
   root.appendChild(heroSection);
 
-  // Load real next open slot asynchronously
+  // Only poll backend API next-slot when live API/iCal calendar sync is active (never show stale local dates)
   const firstService = services[0];
-  if (firstService) {
-    const tz = getBrowserTimezone(practice.scheduling?.timezone || 'America/New_York');
-    const ym1 = currentYearMonth(tz);
-    fetchMonthAvailability({ serviceId: firstService.id, month: ym1, tz })
-      .then(async (res) => {
-        let days = Object.keys(res.availableDays || {}).sort();
-        if (days.length === 0) {
-          const resNext = await fetchMonthAvailability({
-            serviceId: firstService.id,
-            month: nextMonthStr(ym1),
-            tz,
-          });
-          days = Object.keys(resNext.availableDays || {}).sort();
-        }
-        if (days.length === 0) {
-          nextSlotValue.textContent = 'View calendar for open dates';
-          return;
-        }
-        const dayRes = await fetchDayAvailability({
-          serviceId: firstService.id,
-          date: days[0],
-          tz,
-        });
-        const firstSlot = (dayRes.slots || [])[0];
-        if (firstSlot) {
-          nextSlotValue.textContent = `${formatShortDate(days[0])} at ${firstSlot.localLabel}`;
+  let pollTimer = null;
+  let onVisibility = null;
+  let disposed = false;
+
+  if (useLiveSyncedApi && firstService) {
+    const tz = getBrowserTimezone(practice.scheduling?.timezone || 'Asia/Kolkata');
+
+    const refreshNextSlot = async () => {
+      if (disposed) return;
+      try {
+        const res = await fetchNextAvailability({ serviceId: firstService.id, tz });
+        if (disposed) return;
+        const slot = res.nextSlot;
+        if (slot && slot.localDate && slot.localLabel) {
+          nextSlotValue.textContent = `${formatShortDate(slot.localDate)} at ${slot.localLabel}`;
         } else {
-          nextSlotValue.textContent = formatShortDate(days[0]);
+          nextSlotValue.textContent = 'View live open slots & book →';
         }
-      })
-      .catch(() => {
-        nextSlotValue.textContent = 'Openings available online';
-      });
-  } else {
-    nextSlotValue.textContent = 'Openings available online';
+      } catch {
+        if (!disposed && nextSlotValue.textContent === 'Checking live availability…') {
+          nextSlotValue.textContent = 'View live open slots & book →';
+        }
+      }
+    };
+
+    refreshNextSlot();
+    const pollMs = Math.max(30, Math.min(120, Number(gcal.pollIntervalSeconds) || 60)) * 1000;
+    pollTimer = window.setInterval(() => {
+      if (!document.hidden) refreshNextSlot();
+    }, pollMs);
+    onVisibility = () => {
+      if (!document.hidden) refreshNextSlot();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
   }
 
-  // ---- What Is Nymphaea Mind? ----
+  // ---- Therapy Modalities (4 Evidence-Based Approaches from Doc) ----
+  const approaches = profile.approaches || [];
   root.appendChild(
     el('section', { className: 'section' }, [
       el('div', { className: 'container' }, [
         el('div', { className: 'section-header' }, [
-          el('span', { className: 'eyebrow', text: 'What Is Nymphaea Mind?' }),
-          el('h2', { text: 'Grounded mental health care, inspired by stillness and resilience.' }),
+          el('span', { className: 'eyebrow', text: 'Therapy Modalities' }),
+          el('h2', { text: 'Integrative, evidence-based care tailored to your pace.' }),
           el('p', {
             className: 'lead',
             text:
-              'Named after Nymphaea—the water lily that roots steadily beneath the surface and opens calmly toward light—Nymphaea Mind is Nilofer’s private therapy practice built around warmth, clarity, and evidence-informed care.',
+              'Named after Nymphaea—the water lily that roots steadily beneath the surface and opens calmly toward light—Nymphaea Mind blends clinical depth with warmth and human attunement.',
           }),
         ]),
-        el('div', { className: 'grid-3' }, [
-          el('article', { className: 'surface-card pillar-card' }, [
-            el('span', { className: 'pillar-num', text: '01' }),
-            el('h3', { text: 'Unhurried Individual Therapy' }),
+        el(
+          'div',
+          { className: 'grid-2' },
+          approaches.map((item, idx) =>
+            el('article', { className: 'surface-card pillar-card' }, [
+              el('span', { className: 'pillar-num', text: `0${idx + 1}` }),
+              el('h3', { text: item.title }),
+              el('p', { text: item.description }),
+            ])
+          )
+        ),
+      ]),
+    ])
+  );
+
+  // ---- Areas I Work With (All 7 Areas from Doc) ----
+  const areas = profile.specialties || [];
+  root.appendChild(
+    el('section', { className: 'section-compact' }, [
+      el('div', { className: 'container' }, [
+        el('div', { className: 'surface-card-soft' }, [
+          el('div', { className: 'section-header mb-md' }, [
+            el('span', { className: 'eyebrow', text: 'Areas I Work With' }),
+            el('h2', { text: 'Support across emotional, relational, and life challenges' }),
             el('p', {
+              className: 'lead',
               text:
-                'Private 50- and 80-minute therapy sessions tailored to your emotional pace, personal history, and real-world life transitions—available via secure telehealth or in-person.',
+                'You do not need a neat label or a prepared script to begin therapy. Here are the primary areas Nilofer supports clients through:',
             }),
           ]),
-          el('article', { className: 'surface-card pillar-card' }, [
-            el('span', { className: 'pillar-num', text: '02' }),
-            el('h3', { text: 'Effortless Online Scheduling' }),
-            el('p', {
-              text:
-                'Browse real-time availability in your own timezone, book a complimentary 15-minute intro consultation, download calendar invites, and reschedule securely whenever life shifts.',
-            }),
-          ]),
-          el('article', { className: 'surface-card pillar-card' }, [
-            el('span', { className: 'pillar-num', text: '03' }),
-            el('h3', { text: 'Support Beyond the Session' }),
-            el('p', {
-              text:
-                'While ongoing therapy with Nilofer is at the heart of Nymphaea Mind, you also have optional guided breathing and grounding exercises available anytime between sessions.',
-            }),
-          ]),
+          el(
+            'div',
+            { className: 'areas-grid' },
+            areas.map((area) =>
+              el('div', { className: 'area-pill-card' }, [
+                el('span', { className: 'area-dot', 'aria-hidden': 'true' }),
+                el('span', { text: area }),
+              ])
+            )
+          ),
         ]),
       ]),
     ])
   );
 
-  // ---- Meet Nilofer Editorial Teaser ----
+  // ---- Meet Nilofer Zafar Editorial Teaser ----
+  const safeLinkedIn = safeHttpsUrl(profile.linkedin_url);
   root.appendChild(
     el('section', { className: 'section-compact' }, [
       el('div', { className: 'container' }, [
-        el('div', { className: 'surface-card-soft nilofer-feature-grid' }, [
+        el('div', { className: 'surface-card nilofer-feature-grid' }, [
           el('div', { className: 'practice-photo-frame' }, [
             el('img', {
-              src: '/assets/practice-space.jpg',
-              alt: 'Warm sunlit therapy consultation corner with linen armchair, tea, and botanicals',
+              src: '/assets/nilofer-portrait.jpg',
+              alt: `Portrait of ${profile.practitioner_name}, Psychotherapist`,
               className: 'practice-photo',
             }),
             el('div', { className: 'monogram-badge' }, [
               el('div', { className: 'monogram-circle', 'aria-hidden': 'true', text: 'NZ' }),
               el('div', {}, [
                 el('div', { className: 'monogram-name', text: profile.practitioner_name }),
-                el('div', { className: 'monogram-role', text: profile.headline }),
+                el('div', { className: 'monogram-role', text: profile.credentials }),
               ]),
             ]),
           ]),
@@ -190,30 +212,28 @@ export function renderHomeView(ctx) {
           el('div', {}, [
             el('span', { className: 'eyebrow', text: 'Your Therapist' }),
             el('h2', { text: `Meet ${profile.practitioner_name}` }),
+            el('p', { className: 'form-hint mb-sm', text: `${profile.credentials} · ${profile.location}` }),
             el('p', { className: 'lead', text: (profile.bio_paragraphs || [])[0] || profile.intro_summary }),
             el('blockquote', { className: 'quote-block', text: `“${profile.philosophy_quote}”` }),
-            el(
-              'div',
-              { className: 'chip-list mb-md' },
-              (profile.specialties || []).slice(0, 4).map((sp) => el('span', { className: 'chip', text: sp }))
-            ),
             el('div', { className: 'btn-row' }, [
               el('button', {
                 type: 'button',
                 className: 'btn btn-primary',
-                text: `Learn More About ${profile.display_name}`,
+                text: `More About ${profile.display_name}`,
                 onClick: () => navigate('/about'),
               }),
-              el(
-                'a',
-                {
-                  href: profile.linkedin_url,
-                  target: '_blank',
-                  rel: 'noopener noreferrer',
-                  className: 'btn btn-secondary',
-                },
-                ['View LinkedIn Profile ', svgIcon('external', 15)]
-              ),
+              safeLinkedIn
+                ? el(
+                    'a',
+                    {
+                      href: safeLinkedIn,
+                      target: '_blank',
+                      rel: 'noopener noreferrer',
+                      className: 'btn btn-secondary',
+                    },
+                    ['View LinkedIn Profile ', svgIcon('external', 15)]
+                  )
+                : null,
             ]),
           ]),
         ]),
@@ -221,100 +241,180 @@ export function renderHomeView(ctx) {
     ])
   );
 
-  // ---- Therapy Services Preview ----
+  // ---- Services / Therapy Sessions + Payment & Terms ----
   root.appendChild(
     el('section', { className: 'section' }, [
       el('div', { className: 'container' }, [
         el('div', { className: 'section-header' }, [
-          el('span', { className: 'eyebrow', text: 'Therapy Offerings' }),
-          el('h2', { text: 'Choose the session that meets you where you are.' }),
+          el('span', { className: 'eyebrow', text: 'Services & Transparent Fees' }),
+          el('h2', { text: 'Therapy sessions & clinical supervision' }),
           el('p', {
             className: 'lead',
-            text:
-              'Not sure where to begin? Start with a complimentary 15-minute intro consultation so we can connect with zero pressure.',
+            text: profile.session_fee_note,
           }),
         ]),
         el(
           'div',
-          { className: 'grid-2' },
+          { className: 'grid-3' },
           services.map((svc) => {
-            const modalities = [];
-            if (svc.allows_telehealth) modalities.push('Telehealth');
-            if (svc.allows_in_person) modalities.push('In-Person');
+            const durationLabel =
+              svc.duration_minutes === 75
+                ? '1 hr 15 min'
+                : `${svc.duration_minutes} min`;
 
             return el('article', { className: 'surface-card service-card' }, [
               el('div', {}, [
                 el('div', { className: 'service-meta-row mb-sm' }, [
-                  el('span', { className: 'badge badge-accent', text: `${svc.duration_minutes} min` }),
+                  el('span', { className: 'badge badge-accent', text: durationLabel }),
                   el('span', { className: 'service-fee', text: svc.fee_display }),
                 ]),
                 el('h3', { text: svc.name }),
                 el('p', { text: svc.description }),
               ]),
-              el('div', { className: 'service-meta-row' }, [
-                el(
-                  'div',
-                  { className: 'chip-list' },
-                  modalities.map((m) => el('span', { className: 'badge', text: m }))
-                ),
+              el('div', { className: 'service-meta-row mt-md' }, [
+                el('div', { className: 'chip-list' }, [
+                  el('span', { className: 'badge', text: 'Online · Google Meet' }),
+                ]),
                 el('button', {
                   type: 'button',
-                  className: 'btn btn-secondary btn-sm',
-                  text: 'Schedule →',
+                  className: 'btn btn-primary btn-sm',
+                  text: 'Book →',
                   onClick: () => navigate('/schedule', { preselectServiceId: svc.id }),
                 }),
               ]),
             ]);
           })
         ),
+
+        // Payment Method & Terms Summary strip
+        el('div', { className: 'surface-card-soft mt-lg' }, [
+          el('div', { className: 'grid-2' }, [
+            el('div', {}, [
+              el('span', { className: 'eyebrow', text: 'Payment Method' }),
+              el('h3', { text: 'Simple Google Pay (GPay) payment' }),
+              el(
+                'ul',
+                { className: 'plain-list mt-sm' },
+                (profile.payment_methods || []).map((pm) =>
+                  el('li', {}, [el('strong', { text: `${pm.label}: ` }), pm.detail])
+                )
+              ),
+            ]),
+            el('div', {}, [
+              el('span', { className: 'eyebrow', text: 'Booking & Cancellation Terms' }),
+              el('h3', { text: 'Confirmation & rescheduling clarity' }),
+              el('p', { text: profile.payment_confirmation_policy }),
+              el('p', {
+                className: 'form-hint mt-sm',
+                text: `Free rescheduling or cancellation with at least ${practice.scheduling?.cancellationNoticeHours ?? 24} hours' advance notice.`,
+              }),
+            ]),
+          ]),
+        ]),
       ]),
     ])
   );
 
-  // ---- How Scheduling Works ----
+  // ---- How 4-Step GPay + Live Google Calendar Booking Works ----
+  const flowSteps = [
+    { n: '01', title: 'Select Session', desc: 'Choose Individual (50 min), Couples (1 hr 15 min), or 1-on-1 Supervision with transparent Rupee fees.' },
+    { n: '02', title: 'Confidentiality & Policy', desc: 'Review the confidentiality document, ethical limits, and 24-hour rescheduling policy before proceeding.' },
+    { n: '03', title: 'Pay via Google Pay (GPay)', desc: 'Complete your GPay transfer and submit your GPay Transaction ID so your payment can be verified.' },
+    { n: '04', title: 'Book Live on Google Calendar', desc: 'Pick an open slot directly on Nilofer’s live Google Calendar and receive your Google Meet invite automatically.' },
+  ];
+
   root.appendChild(
     el('section', { className: 'section-compact' }, [
       el('div', { className: 'container' }, [
         el('div', { className: 'surface-card-tint' }, [
           el('div', { className: 'section-header' }, [
-            el('span', { className: 'eyebrow', text: 'Simple Online Booking' }),
-            el('h2', { text: 'How scheduling works' }),
+            el('span', { className: 'eyebrow', text: 'Clear 4-Step Booking Flow' }),
+            el('h2', { text: 'From choosing a session to live Google Calendar confirmation' }),
           ]),
-          el('div', { className: 'grid-3' }, [
-            el('div', {}, [
-              el('span', { className: 'pillar-num', text: 'Step 1' }),
-              el('h3', { text: 'Pick your session & format' }),
-              el('p', { text: 'Choose an intro consultation, intake, or individual session, and select telehealth or in-person.' }),
-            ]),
-            el('div', {}, [
-              el('span', { className: 'pillar-num', text: 'Step 2' }),
-              el('h3', { text: 'Choose a real-time slot' }),
-              el('p', { text: 'View Nilofer’s live calendar automatically adjusted to your local timezone, with no back-and-forth emails.' }),
-            ]),
-            el('div', {}, [
-              el('span', { className: 'pillar-num', text: 'Step 3' }),
-              el('h3', { text: 'Confirm & manage anytime' }),
-              el('p', { text: 'Receive instant confirmation, download a calendar invite, and reschedule or cancel privately from My Sessions.' }),
-            ]),
-          ]),
+          el(
+            'div',
+            { className: 'grid-2' },
+            flowSteps.map((st) =>
+              el('div', {}, [
+                el('span', { className: 'pillar-num', text: st.n }),
+                el('h3', { text: st.title }),
+                el('p', { text: st.desc }),
+              ])
+            )
+          ),
           el('div', { className: 'btn-row mt-md' }, [
             el('button', {
               type: 'button',
               className: 'btn btn-primary',
-              text: 'Open Live Scheduling Calendar',
+              text: 'Open Live Booking Calendar',
               onClick: () => navigate('/schedule'),
-            }),
-            el('button', {
-              type: 'button',
-              className: 'btn btn-ghost',
-              text: 'Already booked? Manage My Sessions →',
-              onClick: () => navigate('/my-sessions'),
             }),
           ]),
         ]),
       ]),
     ])
   );
+
+  // ---- Client Reviews ----
+  const reviews = profile.client_reviews || [];
+  if (reviews.length) {
+    root.appendChild(
+      el('section', { className: 'section' }, [
+        el('div', { className: 'container' }, [
+          el('div', { className: 'section-header' }, [
+            el('span', { className: 'eyebrow', text: 'Client Reflections' }),
+            el('h2', { text: 'Words from clients & supervisees' }),
+            el('p', {
+              className: 'lead',
+              text: 'Shared anonymously with permission to protect client confidentiality.',
+            }),
+          ]),
+          el(
+            'div',
+            { className: 'grid-3' },
+            reviews.map((rev) =>
+              el('article', { className: 'surface-card review-card' }, [
+                el('p', { className: 'review-quote', text: `“${rev.quote}”` }),
+                el('div', { className: 'review-meta' }, [
+                  el('strong', { text: rev.author }),
+                  el('span', { className: 'form-hint', text: rev.context }),
+                ]),
+              ])
+            )
+          ),
+        ]),
+      ])
+    );
+  }
+
+  // ---- Frequently Asked Questions (All 13 Questions from Doc) ----
+  const faqs = profile.faqs || [];
+  if (faqs.length) {
+    root.appendChild(
+      el('section', { className: 'section-compact', id: 'faq' }, [
+        el('div', { className: 'container' }, [
+          el('div', { className: 'section-header' }, [
+            el('span', { className: 'eyebrow', text: 'Frequently Asked Questions' }),
+            el('h2', { text: 'Everything to know before your first session' }),
+            el('p', {
+              className: 'lead',
+              text: 'Answers on first sessions, fees, confidentiality, rescheduling, and crisis support.',
+            }),
+          ]),
+          el(
+            'div',
+            { className: 'faq-list' },
+            faqs.map((item) =>
+              el('details', { className: 'faq-item' }, [
+                el('summary', { text: item.q }),
+                el('p', { className: 'faq-answer', text: item.a }),
+              ])
+            )
+          ),
+        ]),
+      ])
+    );
+  }
 
   // ---- Mindfulness Extras Callout (Secondary) ----
   root.appendChild(
@@ -340,5 +440,18 @@ export function renderHomeView(ctx) {
     ])
   );
 
-  return { node: root };
+  return {
+    node: root,
+    cleanup: () => {
+      disposed = true;
+      if (pollTimer !== null) {
+        window.clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      if (onVisibility) {
+        document.removeEventListener('visibilitychange', onVisibility);
+        onVisibility = null;
+      }
+    },
+  };
 }

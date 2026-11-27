@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Nymphaea Mind — Private Therapy Practice & Full Scheduling Server.
+"""Nymphaea Mind — Private Therapy Practice & Full Scheduling Server (Option B Google Calendar).
 
 Runs on 127.0.0.1 (never 0.0.0.0 by default) using Python 3.12 standard library + cryptography.
 Enforces strict security controls:
@@ -10,7 +10,8 @@ Enforces strict security controls:
 - Sliding-window per-IP rate limiting on every API endpoint.
 - Memory-hard scrypt password hashing + HttpOnly SameSite=Lax sessions + CSRF token verification.
 - Strict RBAC for /api/practitioner/* and resource ownership checks on /api/client/*.
-- AES-256-GCM encryption at rest for sensitive client intake notes, phone numbers, and clinical notes.
+- AES-256-GCM encryption at rest for sensitive intake notes, phone numbers, clinical notes,
+  custom time requests, and practitioner Google Calendar credentials.
 - Strict realpath directory-boundary static file serving preventing path traversal.
 """
 
@@ -27,6 +28,7 @@ import re
 import sqlite3
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -34,6 +36,13 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from backend.calendar_sync import (
+    get_synced_availability,
+    start_sync_poller,
+    stop_sync_poller,
+    sync_calendar_now,
+    trigger_background_sync,
+)
 from backend.database import (
     get_blocked_dates,
     get_connection,
@@ -45,13 +54,28 @@ from backend.database import (
     practitioner_exists,
     utc_now_iso,
 )
+from backend.google_calendar import (
+    DEFAULT_APPOINTMENT_SCHEDULE_URL,
+    DEFAULT_AVAILABILITY_KEYWORD,
+    GOOGLE_CALENDAR_SCOPE,
+    VALID_AVAILABILITY_MODES,
+    exchange_oauth_auth_code,
+    get_calendar_settings,
+    save_calendar_settings,
+    test_calendar_connection,
+    validate_google_ical_url,
+)
+from backend.notifications import dispatch_gpay_payment_submission_alert
 from backend.scheduling import (
     SchedulingError,
     book_appointment_atomic,
     cancel_appointment_atomic,
+    confirm_payment_and_sync,
+    finalize_booking_external_sync,
     generate_appointment_ics,
     get_day_slots,
     get_month_availability,
+    get_next_available_slot,
     reschedule_appointment_atomic,
 )
 from backend.security import (
@@ -108,6 +132,7 @@ CSP_POLICY = (
     "font-src 'self' https://fonts.gstatic.com; "
     "img-src 'self' data:; "
     "connect-src 'self'; "
+    "frame-src https://calendar.google.com; "
     "object-src 'none'; "
     "base-uri 'self'; "
     "form-action 'self'; "
@@ -171,6 +196,15 @@ def _serialize_appointment_for_client(row: sqlite3.Row) -> dict[str, Any]:
         "slotEndUtc": row["slot_end_utc"],
         "clientTimezone": row["client_timezone"],
         "status": row["status"],
+        "paymentStatus": row["payment_status"],
+        "paymentMethod": row["payment_method"],
+        "paymentReference": row["payment_reference"],
+        "confidentialityAccepted": bool(row["confidentiality_accepted"]),
+        "googleEventId": row["google_event_id"],
+        "googleEventLink": row["google_event_link"],
+        "googleSyncStatus": row["google_sync_status"],
+        "sessionLink": row["session_link"],
+        "reminderOptIn": bool(row["reminder_opt_in"]),
         "clientName": row["client_name"],
         "clientEmailMasked": mask_email(row["client_email"]),
         "clientPhoneMasked": mask_phone(phone),
@@ -197,6 +231,16 @@ def _serialize_appointment_for_practitioner(row: sqlite3.Row) -> dict[str, Any]:
         "slotEndUtc": row["slot_end_utc"],
         "clientTimezone": row["client_timezone"],
         "status": row["status"],
+        "paymentStatus": row["payment_status"],
+        "paymentMethod": row["payment_method"],
+        "paymentReference": row["payment_reference"],
+        "confidentialityAccepted": bool(row["confidentiality_accepted"]),
+        "confidentialityAcceptedAt": row["confidentiality_accepted_at"],
+        "googleEventId": row["google_event_id"],
+        "googleEventLink": row["google_event_link"],
+        "googleSyncStatus": row["google_sync_status"],
+        "sessionLink": row["session_link"],
+        "reminderOptIn": bool(row["reminder_opt_in"]),
         "clientName": row["client_name"],
         "clientEmail": row["client_email"],
         "clientEmailMasked": mask_email(row["client_email"]),
@@ -211,12 +255,33 @@ def _serialize_appointment_for_practitioner(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+def _serialize_time_request_for_practitioner(row: sqlite3.Row) -> dict[str, Any]:
+    phone = decrypt_field(row["phone_enc"])
+    reason = decrypt_field(row["reason_enc"])
+    return {
+        "id": row["id"],
+        "serviceId": row["service_id"],
+        "serviceName": row["service_name"] or "General Session",
+        "fullName": row["full_name"],
+        "email": row["email"],
+        "emailMasked": mask_email(row["email"]),
+        "phone": phone,
+        "phoneMasked": mask_phone(phone),
+        "clientTimezone": row["client_timezone"],
+        "preferredWindows": row["preferred_windows"],
+        "reason": reason,
+        "status": row["status"],
+        "practitionerReply": row["practitioner_reply"],
+        "createdAt": row["created_at"],
+        "updatedAt": row["updated_at"],
+    }
+
+
 class NymphaeaHandler(BaseHTTPRequestHandler):
-    server_version = "NymphaeaMind/1.0"
+    server_version = "NymphaeaMind/2.0"
     sys_version = ""
 
     def log_message(self, format: str, *args: Any) -> None:
-        # Log method/path/status only — never log cookies, auth headers, or request bodies
         logger.info("%s - %s", self.client_address[0], format % args)
 
     # ---- HTTP Method Allow-List (GET, POST, HEAD, OPTIONS only) ----
@@ -385,13 +450,7 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
         return dict(row)
 
     def _verify_csrf(self, session: dict[str, Any] | None) -> bool:
-        """Verify CSRF token on every state-changing POST request.
-
-        - Authenticated requests: verify X-CSRF-Token against session synchronizer token AND
-          double-submit CSRF cookie.
-        - Pre-auth requests (login/signup/setup): verify X-CSRF-Token matches HMAC-signed
-          double-submit cookie issued by /api/auth/csrf.
-        """
+        """Verify CSRF token on every state-changing POST request."""
         header_token = (self.headers.get("X-CSRF-Token") or "").strip()
         cookie_token = self._parse_cookies().get(csrf_cookie_name(), "").strip()
         if not header_token or not cookie_token:
@@ -464,7 +523,8 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
         self._send_security_headers(is_api=False)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+        self.send_header("Pragma", "no-cache")
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(data)
@@ -477,7 +537,6 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "Not found"}, 404)
 
     def _serve_static_or_spa(self, raw_path: str) -> None:
-        # Reject backslashes, null bytes, or traversal attempts immediately
         if "\\" in raw_path or "\x00" in raw_path or ".." in raw_path:
             self._send_json({"error": "Invalid path."}, 400)
             return
@@ -493,7 +552,6 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
             self._serve_file(ROOT_DIR / "index.html", status=200)
             return
 
-        # Strict allow-list: only root allow-listed files or assets/css/js subdirectories
         if len(parts) == 1 and parts[0] in STATIC_ALLOWED_ROOT_FILES:
             self._serve_file(ROOT_DIR / parts[0], status=200)
             return
@@ -506,12 +564,19 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
             self._serve_file(ROOT_DIR / parts[0] / safe_name, status=200)
             return
 
+        if len(parts) == 3 and parts[0] == "js" and parts[1] == "views":
+            safe_name = os.path.basename(parts[2])
+            if safe_name != parts[2] or safe_name.startswith("."):
+                self._serve_404()
+                return
+            self._serve_file(ROOT_DIR / "js" / "views" / safe_name, status=200)
+            return
+
         self._serve_404()
 
     # ---- API Endpoints ----
 
     def _route_api(self, method: str, path: str, query: dict[str, list[str]]) -> None:
-        # Global API rate limit
         is_auth_path = path.startswith("/api/auth/") and method == "POST"
         if is_auth_path:
             if not self._check_rate_limit("auth_post", 20, 60):
@@ -563,6 +628,19 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
                 self._api_availability_day(conn, query, session)
                 return
 
+            if method == "GET" and path == "/api/availability/next":
+                self._api_availability_next(conn, query)
+                return
+
+            # ---- Custom Time Request Fallback & GPay Payment Submission (CSRF + rate-limited) ----
+            if method == "POST" and path == "/api/appointment-requests":
+                self._api_create_appointment_request(conn, session)
+                return
+
+            if method == "POST" and path == "/api/payment-submissions":
+                self._api_create_payment_submission(conn)
+                return
+
             # ---- Auth Endpoints ----
             if method == "POST" and path == "/api/auth/register":
                 self._api_register(conn)
@@ -580,7 +658,11 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
                 self._api_setup_practitioner(conn)
                 return
 
-            # ---- Booking (with one-step account creation for new clients) ----
+            # ---- Booking (direct guest booking + legacy account booking) ----
+            if method == "POST" and path == "/api/appointments/book":
+                self._api_book_direct(conn)
+                return
+
             if method == "POST" and path == "/api/appointments/book-with-account":
                 self._api_book_with_account(conn, session)
                 return
@@ -640,6 +722,28 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
                 m_p_status = re.fullmatch(r"/api/practitioner/appointments/(\d+)/status", path)
                 if method == "POST" and m_p_status:
                     self._api_practitioner_update_appointment(conn, int(m_p_status.group(1)))
+                    return
+
+                m_p_pay = re.fullmatch(r"/api/practitioner/appointments/(\d+)/confirm-payment", path)
+                if method == "POST" and m_p_pay:
+                    self._api_practitioner_confirm_payment(conn, int(m_p_pay.group(1)))
+                    return
+
+                m_req_status = re.fullmatch(r"/api/practitioner/appointment-requests/(\d+)/status", path)
+                if method == "POST" and m_req_status:
+                    self._api_practitioner_update_time_request(conn, int(m_req_status.group(1)))
+                    return
+
+                if method == "POST" and path == "/api/practitioner/google-calendar":
+                    self._api_practitioner_save_google_calendar(conn)
+                    return
+
+                if method == "POST" and path == "/api/practitioner/google-calendar/test":
+                    self._api_practitioner_test_google_calendar(conn)
+                    return
+
+                if method == "POST" and path == "/api/practitioner/google-calendar/sync-now":
+                    self._api_practitioner_sync_google_calendar_now(conn)
                     return
 
                 if method == "POST" and path == "/api/practitioner/availability":
@@ -710,6 +814,10 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
         services = get_services(conn, active_only=True)
         settings = get_scheduling_settings(conn)
         weekly = get_weekly_availability(conn)
+        cal_cfg = get_calendar_settings(conn)
+        env_gpay_upi = os.getenv("GPAY_UPI_ID", "").strip()
+        if env_gpay_upi:
+            profile["gpay_upi_id"] = env_gpay_upi
         self._send_json(
             {
                 "profile": profile,
@@ -720,6 +828,19 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
                     "minNoticeHours": settings["min_notice_hours"],
                     "maxAdvanceDays": settings["max_advance_days"],
                     "cancellationNoticeHours": settings["cancellation_notice_hours"],
+                },
+                "googleCalendar": {
+                    "enabled": cal_cfg["enabled"],
+                    "calendarConnected": cal_cfg["calendarConnected"],
+                    "availabilitySynced": cal_cfg["availabilitySynced"],
+                    "availabilityMode": cal_cfg["availabilityMode"],
+                    "pollIntervalSeconds": cal_cfg["pollIntervalSeconds"],
+                    "lastSyncAt": cal_cfg["lastSyncAt"],
+                    "lastSyncStatus": cal_cfg["lastSyncStatus"],
+                    "appointmentScheduleUrl": cal_cfg["appointmentScheduleUrl"],
+                    "appointmentEmbedUrl": cal_cfg["appointmentEmbedUrl"],
+                    "confirmOnlyAfterPayment": cal_cfg["confirmOnlyAfterPayment"],
+                    "sessionPlatform": cal_cfg["defaultSessionPlatform"],
                 },
                 "weeklyHours": weekly,
             }
@@ -797,6 +918,237 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
         )
         self._send_json(result)
 
+    def _api_availability_next(
+        self, conn: sqlite3.Connection, query: dict[str, list[str]]
+    ) -> None:
+        try:
+            service_id = int((query.get("serviceId") or ["0"])[0])
+        except ValueError:
+            self._send_json({"error": "Invalid serviceId."}, 400)
+            return
+
+        settings = get_scheduling_settings(conn)
+        tz_raw = (query.get("tz") or [settings["timezone"]])[0]
+        client_tz = validate_timezone(tz_raw) or settings["timezone"]
+
+        result = get_next_available_slot(conn, service_id, client_tz)
+        self._send_json(result)
+
+    def _api_create_appointment_request(
+        self, conn: sqlite3.Connection, session: dict[str, Any] | None
+    ) -> None:
+        """Allow prospective clients to request an appointment when listed times don't work."""
+        body = self._read_json_body()
+        if body is None:
+            return
+
+        full_name = validate_name(body.get("fullName") or (session["full_name"] if session else None))
+        email = validate_email(body.get("email") or (session["email"] if session else None))
+        phone = validate_phone(body.get("phone"))
+        client_tz = validate_timezone(body.get("clientTimezone"))
+        preferred_windows = validate_text(body.get("preferredWindows"), max_len=500, allow_empty=False)
+        reason = validate_text(body.get("reason", ""), max_len=1000, allow_empty=True)
+
+        service_id = None
+        if body.get("serviceId") is not None:
+            try:
+                sid = int(body.get("serviceId"))
+                if conn.execute("SELECT 1 FROM services WHERE id = ? AND active = 1", (sid,)).fetchone():
+                    service_id = sid
+            except (TypeError, ValueError):
+                pass
+
+        if not full_name:
+            self._send_json({"error": "Please enter your full name."}, 400)
+            return
+        if not email:
+            self._send_json({"error": "Please enter a valid email address."}, 400)
+            return
+        if not phone:
+            self._send_json({"error": "Please enter a valid contact phone number."}, 400)
+            return
+        if not client_tz:
+            self._send_json({"error": "Please select a valid timezone."}, 400)
+            return
+        if not preferred_windows:
+            self._send_json(
+                {"error": "Please share a few preferred days or time windows that work for you."},
+                400,
+            )
+            return
+        if reason is None:
+            self._send_json({"error": "Optional note must be 1,000 characters or fewer."}, 400)
+            return
+
+        now_iso = utc_now_iso()
+        conn.execute("BEGIN IMMEDIATE;")
+        try:
+            cur = conn.execute(
+                """
+                INSERT INTO appointment_requests (
+                    service_id, full_name, email, phone_enc, client_timezone,
+                    preferred_windows, reason_enc, status, practitioner_reply,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'new', '', ?, ?)
+                """,
+                (
+                    service_id,
+                    full_name,
+                    email,
+                    encrypt_field(phone),
+                    client_tz,
+                    preferred_windows,
+                    encrypt_field(reason),
+                    now_iso,
+                    now_iso,
+                ),
+            )
+            req_id = int(cur.lastrowid)
+            conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
+            raise
+
+        self._send_json(
+            {
+                "ok": True,
+                "requestId": req_id,
+                "message": "Your custom time request has been sent privately to Nilofer. She will follow up with available options.",
+            },
+            201,
+        )
+
+    def _api_create_payment_submission(self, conn: sqlite3.Connection) -> None:
+        """Record a verified-format GPay payment reference before unlocking the live Google Calendar embed."""
+        body = self._read_json_body()
+        if body is None:
+            return
+
+        try:
+            service_id = int(body.get("serviceId"))
+        except (TypeError, ValueError):
+            self._send_json({"error": "Please select a valid therapy session."}, 400)
+            return
+
+        service_row = conn.execute(
+            "SELECT * FROM services WHERE id = ? AND active = 1", (service_id,)
+        ).fetchone()
+        if not service_row:
+            self._send_json({"error": "Selected therapy session was not found."}, 404)
+            return
+
+        full_name = validate_name(body.get("fullName"))
+        email = validate_email(body.get("email"))
+        phone = validate_phone(body.get("phone"))
+        pronouns = validate_text(body.get("pronouns", ""), max_len=40, allow_empty=True)
+        intake_notes = validate_text(body.get("intakeNotes", ""), max_len=1500, allow_empty=True)
+        gpay_txn_raw = validate_text(body.get("gpayTransactionId", ""), max_len=80, allow_empty=False)
+
+        if not full_name:
+            self._send_json({"error": "Please enter your full name."}, 400)
+            return
+        if not email:
+            self._send_json({"error": "Please enter a valid email address."}, 400)
+            return
+        if not phone:
+            self._send_json({"error": "Please enter a valid phone number."}, 400)
+            return
+        if pronouns is None:
+            self._send_json({"error": "Pronouns must be 40 characters or fewer."}, 400)
+            return
+        if intake_notes is None:
+            self._send_json({"error": "Optional note must be 1,500 characters or fewer."}, 400)
+            return
+        if not gpay_txn_raw or not re.fullmatch(r"[A-Za-z0-9._:/#-]{6,80}", gpay_txn_raw):
+            self._send_json(
+                {
+                    "error": (
+                        "Please enter a valid Google Pay (GPay) Transaction ID / UTR Number "
+                        "(6–80 letters or digits, no spaces)."
+                    )
+                },
+                400,
+            )
+            return
+        if not bool(body.get("confidentialityAccepted")) or not bool(body.get("consentAccepted")):
+            self._send_json(
+                {"error": "Please review and accept the Confidentiality Document and cancellation policy."},
+                400,
+            )
+            return
+        if not bool(body.get("paymentCompletedConfirmed")):
+            self._send_json(
+                {"error": "Please confirm that you have completed the Google Pay (GPay) payment."},
+                400,
+            )
+            return
+
+        now_iso = utc_now_iso()
+        year = datetime.now(timezone.utc).year
+        payment_code = f"NM-GPAY-{year}-{generate_session_token()[:6].upper()}"
+        cal_cfg = get_calendar_settings(conn)
+
+        conn.execute("BEGIN IMMEDIATE;")
+        try:
+            cur = conn.execute(
+                """
+                INSERT INTO payment_submissions (
+                    payment_code, service_id, full_name, email, phone_enc, pronouns,
+                    intake_notes_enc, payment_method, gpay_transaction_id, amount_display,
+                    confidentiality_accepted, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'gpay', ?, ?, 1, 'submitted', ?, ?)
+                """,
+                (
+                    payment_code,
+                    service_id,
+                    full_name,
+                    email,
+                    encrypt_field(phone),
+                    pronouns,
+                    encrypt_field(intake_notes),
+                    gpay_txn_raw,
+                    service_row["fee_display"],
+                    now_iso,
+                    now_iso,
+                ),
+            )
+            sub_id = int(cur.lastrowid)
+            dispatch_gpay_payment_submission_alert(
+                conn,
+                payment_code=payment_code,
+                service_name=service_row["name"],
+                amount_display=service_row["fee_display"],
+                gpay_transaction_id=gpay_txn_raw,
+                client_name=full_name,
+                client_email=email,
+                client_phone=phone,
+                host_email=cal_cfg.get("hostEmail", ""),
+            )
+            conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
+            raise
+
+        self._send_json(
+            {
+                "ok": True,
+                "paymentSubmission": {
+                    "id": sub_id,
+                    "paymentCode": payment_code,
+                    "serviceId": service_id,
+                    "serviceName": service_row["name"],
+                    "amountDisplay": service_row["fee_display"],
+                    "paymentMethod": "gpay",
+                    "gpayTransactionId": gpay_txn_raw,
+                    "status": "submitted",
+                },
+                "embedUrl": cal_cfg["appointmentEmbedUrl"],
+            },
+            201,
+        )
+
     def _api_register(self, conn: sqlite3.Connection) -> None:
         body = self._read_json_body()
         if body is None:
@@ -872,7 +1224,6 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
         )
 
     def _api_setup_practitioner(self, conn: sqlite3.Connection) -> None:
-        """One-time Practitioner Portal setup — permanently disabled once Nilofer's account exists."""
         if practitioner_exists(conn):
             self._send_json(
                 {"error": "Practitioner account is already configured. Please sign in."},
@@ -884,7 +1235,7 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
         if body is None:
             return
 
-        full_name = validate_name(body.get("fullName") or "Nilofer Z.")
+        full_name = validate_name(body.get("fullName") or "Nilofer Zafar")
         email = validate_email(body.get("email"))
         password = body.get("password")
 
@@ -972,7 +1323,6 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
             (email,),
         ).fetchone()
         if not user or not user["active"]:
-            # Constant-effort dummy hash to limit user enumeration timing signal
             hash_password("timing-padding-passphrase")
             self._send_json({"error": "Invalid email or passphrase."}, 401)
             return
@@ -1062,10 +1412,30 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
 
         intake_notes = validate_text(body.get("intakeNotes", ""), max_len=1500, allow_empty=True)
         if intake_notes is None:
-            return None, "Intake notes must be 1,500 characters or fewer."
+            return None, "Reason for seeking support must be 1,500 characters or fewer."
 
-        if body.get("consentAccepted") is not True:
-            return None, "Please acknowledge the practice scheduling and privacy notice to continue."
+        consent_ok = body.get("consentAccepted") is True
+        conf_raw = body.get("confidentialityAccepted")
+        conf_ok = consent_ok if conf_raw is None else (conf_raw is True)
+        if not consent_ok or not conf_ok:
+            return (
+                None,
+                "Please review and accept the confidentiality document, terms, and cancellation policy to continue.",
+            )
+
+        payment_method = validate_text(body.get("paymentMethod", ""), max_len=40, allow_empty=True)
+        if payment_method is None:
+            return None, "Invalid payment method."
+        allowed_methods = {"", "gpay", "upi", "bank_transfer", "international_card", "pay_later"}
+        if payment_method not in allowed_methods:
+            return None, "Selected payment method is not recognized."
+
+        payment_reference = validate_text(body.get("paymentReference", ""), max_len=120, allow_empty=True)
+        if payment_reference is None:
+            return None, "Payment reference must be 120 characters or fewer."
+
+        payment_confirmed = body.get("paymentConfirmed") is True
+        reminder_opt_in = body.get("reminderOptIn", True) is not False
 
         return (
             {
@@ -1076,9 +1446,99 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
                 "client_phone": client_phone,
                 "pronouns": pronouns,
                 "intake_notes": intake_notes,
+                "payment_method": payment_method,
+                "payment_reference": payment_reference,
+                "payment_confirmed": payment_confirmed,
+                "confidentiality_accepted": conf_ok,
+                "reminder_opt_in": reminder_opt_in,
             },
             "",
         )
+
+    def _api_book_direct(self, conn: sqlite3.Connection) -> None:
+        """Direct single-form therapy booking without requiring client account/passphrase.
+
+        TODO(security): Client account sign-in is intentionally deferred to a future phase.
+        This endpoint enforces same-origin validation, per-IP rate limiting, signed
+        double-submit CSRF tokens, strict allow-list validation, atomic slot locking,
+        and AES-256-GCM encryption at rest for phone numbers and intake notes.
+        """
+        body = self._read_json_body()
+        if body is None:
+            return
+
+        full_name = validate_name(body.get("fullName"))
+        email = validate_email(body.get("email"))
+        if not full_name:
+            self._send_json({"error": "Please enter your full name."}, 400)
+            return
+        if not email:
+            self._send_json({"error": "Please enter a valid email address."}, 400)
+            return
+
+        fields, err_msg = self._validate_booking_fields(body)
+        if not fields:
+            self._send_json({"error": err_msg}, 400)
+            return
+
+        # Pre-query live Google Calendar availability before acquiring SQLite write lock
+        synced_avail = None
+        try:
+            req_start = datetime.fromisoformat(fields["slot_start_utc_str"])
+            if req_start.tzinfo is not None:
+                req_start_utc = req_start.astimezone(timezone.utc)
+                synced_avail = get_synced_availability(
+                    conn,
+                    req_start_utc - timedelta(hours=4),
+                    req_start_utc + timedelta(hours=6),
+                    force_refresh=True,
+                )
+        except ValueError:
+            synced_avail = None
+
+        conn.execute("BEGIN IMMEDIATE;")
+        try:
+            user_row = conn.execute(
+                "SELECT id FROM users WHERE email = ?", (email,)
+            ).fetchone()
+            if user_row:
+                user_id = int(user_row["id"])
+            else:
+                # Non-login guest record (active = 0 with unguessable CSPRNG hash)
+                pw_hash, pw_salt = hash_password(generate_session_token() + generate_session_token())
+                cur = conn.execute(
+                    """
+                    INSERT INTO users (email, full_name, role, password_hash, password_salt, active, created_at)
+                    VALUES (?, ?, 'client', ?, ?, 0, ?)
+                    """,
+                    (email, full_name, pw_hash, pw_salt, utc_now_iso()),
+                )
+                user_id = int(cur.lastrowid)
+
+            appointment = book_appointment_atomic(
+                conn,
+                client_user_id=user_id,
+                client_name=full_name,
+                client_email=email,
+                synced_availability=synced_avail,
+                **fields,
+            )
+            conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
+            raise
+
+        appointment = finalize_booking_external_sync(
+            conn,
+            appointment,
+            client_name=full_name,
+            client_email=email,
+            client_phone=fields["client_phone"],
+            reminder_opt_in=fields["reminder_opt_in"],
+        )
+
+        self._send_json({"appointment": appointment}, 201)
 
     def _api_book_with_account(
         self, conn: sqlite3.Connection, session: dict[str, Any] | None
@@ -1112,6 +1572,21 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
             self._send_json({"error": err_msg}, 400)
             return
 
+        # Pre-query live Google Calendar availability before acquiring SQLite write lock
+        synced_avail = None
+        try:
+            req_start = datetime.fromisoformat(fields["slot_start_utc_str"])
+            if req_start.tzinfo is not None:
+                req_start_utc = req_start.astimezone(timezone.utc)
+                synced_avail = get_synced_availability(
+                    conn,
+                    req_start_utc - timedelta(hours=4),
+                    req_start_utc + timedelta(hours=6),
+                    force_refresh=True,
+                )
+        except ValueError:
+            synced_avail = None
+
         pw_hash, pw_salt = hash_password(password)
         conn.execute("BEGIN IMMEDIATE;")
         try:
@@ -1142,6 +1617,7 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
                 client_user_id=user_id,
                 client_name=full_name,
                 client_email=email,
+                synced_availability=synced_avail,
                 **fields,
             )
             raw_session, csrf_token = _create_session(conn, user_id)
@@ -1150,6 +1626,16 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
             if conn.in_transaction:
                 conn.execute("ROLLBACK;")
             raise
+
+        # Sync confirmed booking to Google Calendar + dispatch confirmation/reminders post-commit
+        appointment = finalize_booking_external_sync(
+            conn,
+            appointment,
+            client_name=full_name,
+            client_email=email,
+            client_phone=fields["client_phone"],
+            reminder_opt_in=fields["reminder_opt_in"],
+        )
 
         cookies = [
             _format_cookie(
@@ -1324,6 +1810,28 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
         completed_count = sum(1 for a in appointments if a["status"] == "completed")
         unique_clients = len({a["clientEmail"] for a in appointments})
 
+        req_rows = conn.execute(
+            """
+            SELECT r.*, s.name AS service_name
+            FROM appointment_requests r
+            LEFT JOIN services s ON s.id = r.service_id
+            ORDER BY r.created_at DESC
+            LIMIT 100
+            """
+        ).fetchall()
+        time_requests = [_serialize_time_request_for_practitioner(r) for r in req_rows]
+
+        notif_rows = conn.execute(
+            """
+            SELECT id, appointment_id, kind, recipient_masked, subject,
+                   scheduled_for_utc, status, created_at
+            FROM notifications_log
+            ORDER BY id DESC
+            LIMIT 40
+            """
+        ).fetchall()
+        notifications = [dict(r) for r in notif_rows]
+
         self._send_json(
             {
                 "stats": {
@@ -1331,8 +1839,12 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
                     "completedSessions": completed_count,
                     "totalClients": unique_clients,
                     "totalBookings": len(appointments),
+                    "openTimeRequests": sum(1 for r in time_requests if r["status"] == "new"),
                 },
                 "appointments": appointments,
+                "appointmentRequests": time_requests,
+                "notifications": notifications,
+                "googleCalendar": get_calendar_settings(conn),
                 "weeklyAvailability": get_weekly_availability(conn),
                 "settings": get_scheduling_settings(conn),
                 "blockedDates": get_blocked_dates(conn),
@@ -1353,6 +1865,16 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "Invalid appointment status."}, 400)
             return
 
+        payment_status = body.get("paymentStatus")
+        if payment_status is not None and payment_status not in (
+            "not_required",
+            "pending",
+            "paid",
+            "refunded",
+        ):
+            self._send_json({"error": "Invalid payment status."}, 400)
+            return
+
         notes = validate_text(body.get("practitionerNotes", ""), max_len=4000, allow_empty=True)
         if notes is None:
             self._send_json({"error": "Notes must be 4,000 characters or fewer."}, 400)
@@ -1366,20 +1888,22 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
         conn.execute("BEGIN IMMEDIATE;")
         try:
             existing = conn.execute(
-                "SELECT id FROM appointments WHERE id = ?", (appointment_id,)
+                "SELECT id, payment_status FROM appointments WHERE id = ?", (appointment_id,)
             ).fetchone()
             if not existing:
                 conn.execute("ROLLBACK;")
                 self._send_json({"error": "Appointment not found."}, 404)
                 return
 
+            new_pay_status = payment_status if payment_status is not None else existing["payment_status"]
             conn.execute(
                 """
                 UPDATE appointments
-                SET status = ?, practitioner_notes_enc = ?, cancellation_reason = ?, updated_at = ?
+                SET status = ?, payment_status = ?, practitioner_notes_enc = ?,
+                    cancellation_reason = ?, updated_at = ?
                 WHERE id = ?
                 """,
-                (status, encrypt_field(notes), reason, utc_now_iso(), appointment_id),
+                (status, new_pay_status, encrypt_field(notes), reason, utc_now_iso(), appointment_id),
             )
             conn.execute("COMMIT;")
         except Exception:
@@ -1387,7 +1911,272 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
                 conn.execute("ROLLBACK;")
             raise
 
-        self._send_json({"ok": True, "id": appointment_id, "status": status})
+        self._send_json({"ok": True, "id": appointment_id, "status": status, "paymentStatus": new_pay_status})
+
+    def _api_practitioner_confirm_payment(
+        self, conn: sqlite3.Connection, appointment_id: int
+    ) -> None:
+        body = self._read_json_body()
+        if body is None:
+            return
+        pay_ref = validate_text(body.get("paymentReference", ""), max_len=120, allow_empty=True)
+        if pay_ref is None:
+            self._send_json({"error": "Payment reference must be 120 characters or fewer."}, 400)
+            return
+
+        updated = confirm_payment_and_sync(
+            conn, appointment_id=appointment_id, payment_reference=pay_ref
+        )
+        self._send_json({"ok": True, "appointment": updated})
+
+    def _api_practitioner_update_time_request(
+        self, conn: sqlite3.Connection, request_id: int
+    ) -> None:
+        body = self._read_json_body()
+        if body is None:
+            return
+        status = body.get("status")
+        if status not in ("new", "reviewed", "scheduled", "declined"):
+            self._send_json({"error": "Invalid request status."}, 400)
+            return
+        reply = validate_text(body.get("practitionerReply", ""), max_len=600, allow_empty=True)
+        if reply is None:
+            self._send_json({"error": "Reply must be 600 characters or fewer."}, 400)
+            return
+
+        conn.execute("BEGIN IMMEDIATE;")
+        try:
+            if not conn.execute(
+                "SELECT 1 FROM appointment_requests WHERE id = ?", (request_id,)
+            ).fetchone():
+                conn.execute("ROLLBACK;")
+                self._send_json({"error": "Time request not found."}, 404)
+                return
+            conn.execute(
+                """
+                UPDATE appointment_requests
+                SET status = ?, practitioner_reply = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (status, reply, utc_now_iso(), request_id),
+            )
+            conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
+            raise
+        self._send_json({"ok": True, "id": request_id, "status": status})
+
+    def _api_practitioner_save_google_calendar(self, conn: sqlite3.Connection) -> None:
+        body = self._read_json_body()
+        if body is None:
+            return
+
+        enabled = bool(body.get("enabled", False))
+        calendar_id = validate_text(body.get("calendarId", "primary"), max_len=200, allow_empty=False)
+        if not calendar_id:
+            self._send_json({"error": "Please enter a valid Google Calendar ID (e.g., primary or email)."}, 400)
+            return
+
+        auth_mode = body.get("authMode", "oauth2")
+        if auth_mode not in ("oauth2", "service_account"):
+            self._send_json({"error": "Auth mode must be oauth2 or service_account."}, 400)
+            return
+
+        confirm_only_after_payment = bool(body.get("confirmOnlyAfterPayment", False))
+        send_invites = bool(body.get("sendCalendarInvites", True))
+
+        host_email_raw = str(body.get("hostEmail", "")).strip()
+        host_email = ""
+        if host_email_raw:
+            validated_host = validate_email(host_email_raw)
+            if not validated_host:
+                self._send_json({"error": "Host email must be a valid email address."}, 400)
+                return
+            host_email = validated_host
+
+        sched_url_raw = str(body.get("appointmentScheduleUrl", "")).strip()
+        sched_url = DEFAULT_APPOINTMENT_SCHEDULE_URL
+        if sched_url_raw:
+            validated_sched = validate_https_url(sched_url_raw)
+            if not validated_sched:
+                self._send_json({"error": "Appointment schedule URL must be a valid https:// URL."}, 400)
+                return
+            sched_url = validated_sched
+
+        platform = validate_text(
+            body.get("defaultSessionPlatform", "Google Meet"), max_len=60, allow_empty=False
+        )
+        if not platform:
+            self._send_json({"error": "Please specify a valid session platform name."}, 400)
+            return
+
+        fallback_raw = str(body.get("fallbackMeetingUrl", "")).strip()
+        fallback_url = ""
+        if fallback_raw:
+            validated_url = validate_https_url(fallback_raw)
+            if not validated_url:
+                self._send_json({"error": "Fallback meeting URL must be a valid https:// URL."}, 400)
+                return
+            fallback_url = validated_url
+
+        clear_creds = bool(body.get("clearCredentials", False))
+        new_creds: dict[str, Any] | None = None
+
+        if not clear_creds:
+            if auth_mode == "oauth2":
+                cid = str(body.get("oauthClientId", "")).strip()
+                csec = str(body.get("oauthClientSecret", "")).strip()
+                rtok = str(body.get("oauthRefreshToken", "")).strip()
+                if cid or csec or rtok:
+                    if not (cid and csec and rtok):
+                        self._send_json(
+                            {"error": "Provide Client ID, Client Secret, and Refresh Token together."},
+                            400,
+                        )
+                        return
+                    new_creds = {
+                        "client_id": cid,
+                        "client_secret": csec,
+                        "refresh_token": rtok,
+                    }
+            else:
+                sa_raw = str(body.get("serviceAccountJson", "")).strip()
+                if sa_raw:
+                    try:
+                        parsed_sa = json.loads(sa_raw)
+                    except json.JSONDecodeError:
+                        self._send_json({"error": "Service Account JSON is not valid JSON."}, 400)
+                        return
+                    if (
+                        not isinstance(parsed_sa, dict)
+                        or not parsed_sa.get("client_email")
+                        or not parsed_sa.get("private_key")
+                    ):
+                        self._send_json(
+                            {"error": "Service Account JSON must include client_email and private_key."},
+                            400,
+                        )
+                        return
+                    new_creds = {
+                        "client_email": str(parsed_sa["client_email"]),
+                        "private_key": str(parsed_sa["private_key"]),
+                    }
+                    if body.get("delegatedSubject"):
+                        subj = validate_email(body.get("delegatedSubject"))
+                        if subj:
+                            new_creds["delegated_subject"] = subj
+
+        availability_mode_raw = body.get("availabilityMode")
+        availability_mode: str | None = None
+        if availability_mode_raw is not None:
+            mode_clean = str(availability_mode_raw).strip().lower()
+            if mode_clean not in VALID_AVAILABILITY_MODES:
+                self._send_json(
+                    {"error": "availabilityMode must be auto, calendar_windows, or freebusy_only."},
+                    400,
+                )
+                return
+            availability_mode = mode_clean
+
+        availability_calendar_id: str | None = None
+        if "availabilityCalendarId" in body:
+            avail_cal_val = validate_text(
+                body.get("availabilityCalendarId", ""), max_len=200, allow_empty=True
+            )
+            if avail_cal_val is None:
+                self._send_json({"error": "Invalid availabilityCalendarId."}, 400)
+                return
+            availability_calendar_id = avail_cal_val
+
+        availability_keyword: str | None = None
+        if "availabilityKeyword" in body:
+            kw_val = validate_text(
+                body.get("availabilityKeyword", ""), max_len=160, allow_empty=True
+            )
+            if kw_val is None:
+                self._send_json({"error": "Invalid availabilityKeyword."}, 400)
+                return
+            availability_keyword = kw_val or DEFAULT_AVAILABILITY_KEYWORD
+
+        poll_interval_seconds: int | None = None
+        if "pollIntervalSeconds" in body and body.get("pollIntervalSeconds") is not None:
+            try:
+                poll_val = int(body["pollIntervalSeconds"])
+            except (TypeError, ValueError):
+                self._send_json({"error": "pollIntervalSeconds must be an integer."}, 400)
+                return
+            if not (15 <= poll_val <= 3600):
+                self._send_json({"error": "pollIntervalSeconds must be between 15 and 3600."}, 400)
+                return
+            poll_interval_seconds = poll_val
+
+        clear_ical_urls = bool(body.get("clearIcalUrls", False))
+        ical_avail_url: str | None = None
+        ical_busy_url: str | None = None
+        if not clear_ical_urls:
+            if "icalAvailabilityUrl" in body:
+                try:
+                    ical_avail_url = validate_google_ical_url(str(body.get("icalAvailabilityUrl") or ""))
+                except ValueError as err:
+                    self._send_json({"error": str(err)}, 400)
+                    return
+            if "icalBusyUrl" in body:
+                try:
+                    ical_busy_url = validate_google_ical_url(str(body.get("icalBusyUrl") or ""))
+                except ValueError as err:
+                    self._send_json({"error": str(err)}, 400)
+                    return
+
+        conn.execute("BEGIN IMMEDIATE;")
+        try:
+            saved = save_calendar_settings(
+                conn,
+                enabled=enabled,
+                calendar_id=calendar_id,
+                host_email=host_email,
+                appointment_schedule_url=sched_url,
+                auth_mode=auth_mode,
+                confirm_only_after_payment=confirm_only_after_payment,
+                default_session_platform=platform,
+                fallback_meeting_url=fallback_url,
+                send_calendar_invites=send_invites,
+                availability_mode=availability_mode,
+                availability_calendar_id=availability_calendar_id,
+                availability_keyword=availability_keyword,
+                ical_availability_url=ical_avail_url,
+                ical_busy_url=ical_busy_url,
+                clear_ical_urls=clear_ical_urls,
+                poll_interval_seconds=poll_interval_seconds,
+                new_credentials=new_creds,
+                clear_credentials=clear_creds,
+                updated_at=utc_now_iso(),
+            )
+            conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
+            raise
+
+        sync_result = None
+        if saved["availabilitySynced"]:
+            sync_result = sync_calendar_now(conn)
+            saved = get_calendar_settings(conn)
+            trigger_background_sync()
+
+        self._send_json({"ok": True, "googleCalendar": saved, "syncResult": sync_result})
+
+    def _api_practitioner_test_google_calendar(self, conn: sqlite3.Connection) -> None:
+        result = test_calendar_connection(conn)
+        self._send_json(result, 200 if result.get("ok") else 400)
+
+    def _api_practitioner_sync_google_calendar_now(self, conn: sqlite3.Connection) -> None:
+        result = sync_calendar_now(conn)
+        cfg = get_calendar_settings(conn)
+        self._send_json(
+            {"ok": bool(result.get("ok")), "syncResult": result, "googleCalendar": cfg},
+            200 if result.get("ok") else 400,
+        )
 
     def _api_practitioner_save_availability(self, conn: sqlite3.Connection) -> None:
         body = self._read_json_body()
@@ -1645,6 +2434,7 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
             ("philosophy_quote", 400),
             ("intro_summary", 400),
             ("session_fee_note", 500),
+            ("payment_confirmation_policy", 800),
         ]
         for key, max_len in string_fields:
             if key in body:
@@ -1668,9 +2458,8 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
             cleaned_paras = []
             for p in body["bio_paragraphs"]:
                 txt = validate_text(p, max_len=1200, allow_empty=False)
-                if not txt:
-                    continue
-                cleaned_paras.append(txt)
+                if txt:
+                    cleaned_paras.append(txt)
             if not cleaned_paras:
                 self._send_json({"error": "Please include at least one bio paragraph."}, 400)
                 return
@@ -1682,7 +2471,7 @@ class NymphaeaHandler(BaseHTTPRequestHandler):
                 return
             specs = []
             for s in body["specialties"]:
-                txt = validate_text(s, max_len=80, allow_empty=False)
+                txt = validate_text(s, max_len=100, allow_empty=False)
                 if txt:
                     specs.append(txt)
             updated["specialties"] = specs
@@ -1740,7 +2529,7 @@ def run_cli_init_practitioner() -> None:
         if practitioner_exists(conn):
             print("A practitioner account is already initialized.")
             return
-        name = input("Practitioner Name [Nilofer Z.]: ").strip() or "Nilofer Z."
+        name = input("Practitioner Name [Nilofer Zafar]: ").strip() or "Nilofer Zafar"
         email = validate_email(input("Practitioner Email: "))
         if not email:
             print("Invalid email address.", file=sys.stderr)
@@ -1776,6 +2565,267 @@ def create_server(host: str = "127.0.0.1", port: int = 8080) -> ThreadingHTTPSer
     return ThreadingHTTPServer((host, port), NymphaeaHandler)
 
 
+def run_cli_connect_ical() -> None:
+    """Interactive helper to connect a Google Calendar Secret/Public iCal (.ics) feed.
+
+    Requires zero Google Cloud setup: pulls recurring & one-off 'Available' windows and busy
+    blocks directly from Google Calendar every 60 seconds automatically.
+    """
+    init_db()
+    print("\n=== Nymphaea Mind — Automated Google Calendar iCal Sync Setup ===")
+    print("In Google Calendar -> Settings -> select your calendar -> Integrate calendar ->")
+    print("copy 'Secret address in iCal format' (starts with https://calendar.google.com/calendar/ical/...).\n")
+    raw_avail = (
+        os.getenv("GOOGLE_CALENDAR_ICAL_AVAILABILITY_URL", "").strip()
+        or os.getenv("GOOGLE_CALENDAR_ICAL_URL", "").strip()
+        or getpass.getpass("Google Calendar Secret/Public iCal URL (.ics): ").strip()
+    )
+    try:
+        ical_avail = validate_google_ical_url(raw_avail)
+    except ValueError as err:
+        print(f"Invalid iCal URL: {err}", file=sys.stderr)
+        sys.exit(1)
+    if not ical_avail:
+        print("An iCal URL is required.", file=sys.stderr)
+        sys.exit(1)
+
+    raw_busy = (
+        os.getenv("GOOGLE_CALENDAR_ICAL_BUSY_URL", "").strip()
+        or getpass.getpass("Optional separate Busy Calendar iCal URL (press Enter if using one calendar): ").strip()
+    )
+    ical_busy = ""
+    if raw_busy:
+        try:
+            ical_busy = validate_google_ical_url(raw_busy)
+        except ValueError as err:
+            print(f"Invalid Busy iCal URL: {err}", file=sys.stderr)
+            sys.exit(1)
+
+    keyword = (
+        os.getenv("GOOGLE_CALENDAR_AVAILABILITY_KEYWORD", "").strip()
+        or input(f"Event title keyword(s) marking open slots [{DEFAULT_AVAILABILITY_KEYWORD}]: ").strip()
+        or DEFAULT_AVAILABILITY_KEYWORD
+    )
+
+    conn = get_connection()
+    try:
+        existing = get_calendar_settings(conn)
+        conn.execute("BEGIN IMMEDIATE;")
+        save_calendar_settings(
+            conn,
+            enabled=True,
+            calendar_id=existing["calendarId"],
+            host_email=existing["hostEmail"],
+            appointment_schedule_url=existing["appointmentScheduleUrl"],
+            auth_mode=existing["authMode"],
+            confirm_only_after_payment=existing["confirmOnlyAfterPayment"],
+            default_session_platform=existing["defaultSessionPlatform"],
+            fallback_meeting_url=existing["fallbackMeetingUrl"],
+            send_calendar_invites=existing["sendCalendarInvites"],
+            availability_mode="calendar_windows",
+            availability_keyword=keyword,
+            ical_availability_url=ical_avail,
+            ical_busy_url=ical_busy,
+            updated_at=utc_now_iso(),
+        )
+        conn.execute("COMMIT;")
+        res = sync_calendar_now(conn)
+        print(
+            f"\nLive sync result: status={res['status']}, "
+            f"open windows={res['windowCount']}, busy blocks={res['busyCount']}"
+        )
+        if not res["ok"]:
+            print(f"Error: {res.get('error')}", file=sys.stderr)
+            sys.exit(1)
+        services = get_services(conn, active_only=True)
+        if services:
+            sched = get_scheduling_settings(conn)
+            nxt = get_next_available_slot(conn, services[0]["id"], sched["timezone"])
+            slot = nxt.get("nextSlot")
+            if slot:
+                print(f"Next available session on website: {slot['localDate']} at {slot['localLabel']}")
+            else:
+                print(
+                    f"No open sessions found yet. Add an event titled '{keyword.split(',')[0].strip()}' "
+                    "on your Google Calendar and the website will pick it up automatically within 60 seconds."
+                )
+    finally:
+        conn.close()
+
+
+def run_cli_connect_google_calendar() -> None:
+    """Interactive one-time OAuth 2.0 helper to connect the host's Google Calendar.
+
+    Binds a temporary loopback callback strictly on 127.0.0.1:8085, captures the
+    one-time OAuth authorization code with CSRF state verification, exchanges it for
+    an offline refresh token, encrypts credentials with AES-256-GCM in SQLite,
+    and runs an immediate availability sync.
+    """
+    import urllib.parse
+
+    init_db()
+    client_id = (
+        os.getenv("GOOGLE_CALENDAR_CLIENT_ID", "").strip()
+        or input("Google OAuth Client ID: ").strip()
+    )
+    client_secret = (
+        os.getenv("GOOGLE_CALENDAR_CLIENT_SECRET", "").strip()
+        or getpass.getpass("Google OAuth Client Secret: ").strip()
+    )
+    calendar_id = (
+        os.getenv("GOOGLE_CALENDAR_ID", "").strip()
+        or input("Primary Google Calendar ID [primary]: ").strip()
+        or "primary"
+    )
+    avail_cal_id = (
+        os.getenv("GOOGLE_AVAILABILITY_CALENDAR_ID", "").strip()
+        or input("Optional dedicated Availability Calendar ID (Enter to use same calendar with 'Available' events): ").strip()
+    )
+    avail_keyword = (
+        os.getenv("GOOGLE_CALENDAR_AVAILABILITY_KEYWORD", "").strip()
+        or input(f"Event title keyword(s) marking open slots [{DEFAULT_AVAILABILITY_KEYWORD}]: ").strip()
+        or DEFAULT_AVAILABILITY_KEYWORD
+    )
+    avail_mode = (
+        os.getenv("GOOGLE_CALENDAR_AVAILABILITY_MODE", "").strip().lower()
+        or input("Availability mode ('calendar_windows' = strict Google Calendar windows, 'auto' = smart default) [calendar_windows]: ").strip().lower()
+        or "calendar_windows"
+    )
+    if avail_mode not in VALID_AVAILABILITY_MODES:
+        avail_mode = "calendar_windows"
+    default_host = calendar_id if "@" in calendar_id else ""
+    host_email_prompt = f"Host Notification Email [{default_host}]: " if default_host else "Host Notification Email: "
+    host_email_in = (
+        os.getenv("GOOGLE_CALENDAR_HOST_EMAIL", "").strip()
+        or input(host_email_prompt).strip()
+        or default_host
+    )
+    host_email = validate_email(host_email_in) or ""
+
+    if not client_id or not client_secret:
+        print("Client ID and Client Secret are required.", file=sys.stderr)
+        sys.exit(1)
+
+    redirect_uri = "http://127.0.0.1:8085/oauth2callback"
+    expected_state = generate_session_token()
+    auth_url = "https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode(
+        {
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": GOOGLE_CALENDAR_SCOPE,
+            "access_type": "offline",
+            "prompt": "consent",
+            "state": expected_state,
+        }
+    )
+
+    result_box: dict[str, str] = {}
+
+    class _OAuthCallbackHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def do_GET(self) -> None:
+            parsed = urlparse(self.path)
+            if parsed.path != "/oauth2callback":
+                self.send_response(404)
+                self.end_headers()
+                return
+            qs = parse_qs(parsed.query)
+            state_val = (qs.get("state") or [""])[0]
+            if not state_val or not hmac.compare_digest(state_val, expected_state):
+                result_box["error"] = "OAuth state mismatch."
+                self.send_response(400)
+                self.end_headers()
+                self.wfile.write(b"Security check failed (state mismatch). You may close this window.")
+                return
+            if qs.get("error"):
+                result_box["error"] = qs["error"][0]
+                self.send_response(400)
+                self.end_headers()
+                self.wfile.write(b"Authorization denied. You may close this window.")
+                return
+            result_box["code"] = (qs.get("code") or [""])[0]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(
+                b"<!DOCTYPE html><html><body style='font-family:sans-serif;padding:40px'>"
+                b"<h2>Nymphaea Mind Connected to Google Calendar</h2>"
+                b"<p>You may close this tab and return to your terminal.</p></body></html>"
+            )
+
+    cb_server = ThreadingHTTPServer(("127.0.0.1", 8085), _OAuthCallbackHandler)
+    print("\nOpen this URL in your browser (signed in as the Google Calendar owner):\n")
+    print(auth_url)
+    print("\nWaiting for Google authorization callback on http://127.0.0.1:8085/oauth2callback ...")
+    try:
+        cb_server.handle_request()
+    finally:
+        cb_server.server_close()
+
+    if result_box.get("error") or not result_box.get("code"):
+        print(f"Authorization failed: {result_box.get('error', 'No authorization code received')}", file=sys.stderr)
+        sys.exit(1)
+
+    token_data = exchange_oauth_auth_code(
+        client_id=client_id,
+        client_secret=client_secret,
+        code=result_box["code"],
+        redirect_uri=redirect_uri,
+    )
+    refresh_token = str(token_data.get("refresh_token", "")).strip()
+    if not refresh_token:
+        print(
+            "Google did not return a refresh_token. Revoke prior test app access in Google Account Security and retry.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    conn = get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE;")
+        save_calendar_settings(
+            conn,
+            enabled=True,
+            calendar_id=calendar_id,
+            host_email=host_email,
+            appointment_schedule_url=DEFAULT_APPOINTMENT_SCHEDULE_URL,
+            auth_mode="oauth2",
+            confirm_only_after_payment=False,
+            default_session_platform="Google Meet",
+            fallback_meeting_url="",
+            send_calendar_invites=True,
+            availability_mode=avail_mode,
+            availability_calendar_id=avail_cal_id,
+            availability_keyword=avail_keyword,
+            new_credentials={
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "refresh_token": refresh_token,
+            },
+            updated_at=utc_now_iso(),
+        )
+        conn.execute("COMMIT;")
+        check = test_calendar_connection(conn)
+        print("Connection test:", check.get("message"), check.get("calendarSummary", ""))
+        res = sync_calendar_now(conn)
+        print(
+            f"Initial live sync: status={res['status']}, "
+            f"open windows={res['windowCount']}, busy blocks={res['busyCount']}"
+        )
+        services = get_services(conn, active_only=True)
+        if services:
+            sched = get_scheduling_settings(conn)
+            nxt = get_next_available_slot(conn, services[0]["id"], sched["timezone"])
+            slot = nxt.get("nextSlot")
+            if slot:
+                print(f"Next available session on website: {slot['localDate']} at {slot['localLabel']}")
+    finally:
+        conn.close()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Nymphaea Mind Therapy Scheduling Server")
     parser.add_argument("--port", type=int, default=int(os.getenv("PORT", "8080")))
@@ -1784,13 +2834,30 @@ def main() -> None:
         action="store_true",
         help="Interactively create the initial practitioner account.",
     )
+    parser.add_argument(
+        "--connect-ical",
+        action="store_true",
+        help="Connect a Google Calendar Secret/Public iCal (.ics) URL for automated live availability sync.",
+    )
+    parser.add_argument(
+        "--connect-google-calendar",
+        action="store_true",
+        help="Interactively authorize and connect Google Calendar via OAuth 2.0 (two-way sync + booking write-back).",
+    )
     args = parser.parse_args()
 
     if args.init_practitioner:
         run_cli_init_practitioner()
         return
+    if args.connect_ical:
+        run_cli_connect_ical()
+        return
+    if args.connect_google_calendar:
+        run_cli_connect_google_calendar()
+        return
 
     server = create_server(host="127.0.0.1", port=args.port)
+    start_sync_poller()
     logger.info("Nymphaea Mind server running at http://127.0.0.1:%d", args.port)
     if not is_https_mode():
         logger.info(
@@ -1801,6 +2868,7 @@ def main() -> None:
     except KeyboardInterrupt:
         logger.info("Shutting down Nymphaea Mind server...")
     finally:
+        stop_sync_poller()
         server.server_close()
 
 

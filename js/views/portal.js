@@ -10,9 +10,12 @@ import {
   closeModal,
   el,
   evaluatePasswordStrength,
+  formatGoogleSyncStatus,
   formatModality,
+  formatPaymentStatus,
   formatSlotDateTime,
   openModal,
+  safeHttpsUrl,
   showToast,
   svgIcon,
 } from '../ui.js';
@@ -68,7 +71,7 @@ export function renderPortalView(ctx) {
             clientTimezone: chosenTz,
           });
           closeModal();
-          showToast('Session rescheduled successfully.');
+          showToast('Session rescheduled and calendar updated.');
           await loadAppointments();
         } catch (err) {
           showToast(err.message, 'error');
@@ -96,7 +99,7 @@ export function renderPortalView(ctx) {
     const body = el('div', {}, [
       el('p', {
         className: 'mb-md',
-        text: `Select a new open slot for ${appt.serviceName} (${appt.durationMinutes} min).`,
+        text: `Select a new open slot for ${appt.serviceName} (${appt.durationMinutes} min). Synced Google Calendar events update automatically.`,
       }),
       picker.node,
     ]);
@@ -123,7 +126,7 @@ export function renderPortalView(ctx) {
         try {
           await cancelAppointment(appt.id, { reason });
           closeModal();
-          showToast('Appointment cancelled and time slot released.');
+          showToast('Appointment cancelled, slot released, and calendar updated.');
           await loadAppointments();
         } catch (err) {
           showToast(err.message, 'error');
@@ -135,7 +138,7 @@ export function renderPortalView(ctx) {
 
     const body = el('div', {}, [
       el('p', {
-        text: `Are you sure you want to cancel your ${appt.serviceName} (${appt.referenceCode})? The time slot will be released immediately.`,
+        text: `Are you sure you want to cancel your ${appt.serviceName} (${appt.referenceCode})? The time slot will be released immediately and any synced Google Calendar invite will be removed.`,
       }),
       el('div', { className: 'form-field mt-md' }, [
         el('label', { className: 'form-label', for: 'cancel-reason-input', text: 'Optional note for Nilofer' }),
@@ -310,6 +313,8 @@ export function renderPortalView(ctx) {
 
   function renderAppointmentCard(appt, isUpcoming) {
     const formatted = formatSlotDateTime(appt.slotStartUtc, appt.clientTimezone);
+    const safeSessionLink = safeHttpsUrl(appt.sessionLink);
+    const safeGcalLink = safeHttpsUrl(appt.googleEventLink);
     const card = el('article', { className: 'surface-card appointment-card' });
 
     card.appendChild(
@@ -318,7 +323,10 @@ export function renderPortalView(ctx) {
           el('div', { className: 'chip-list mb-sm' }, [
             el('span', { className: `badge badge-status-${appt.status}`, text: appt.status.replace('_', ' ') }),
             el('span', { className: 'badge', text: appt.referenceCode }),
-            el('span', { className: 'badge badge-accent', text: formatModality(appt.modality) }),
+            el('span', { className: 'badge badge-accent', text: formatPaymentStatus(appt.paymentStatus) }),
+            appt.googleSyncStatus
+              ? el('span', { className: 'badge', text: formatGoogleSyncStatus(appt.googleSyncStatus) })
+              : null,
           ]),
           el('h3', { text: `${appt.serviceName} (${appt.durationMinutes} min)` }),
           el('p', { text: `${formatted.datePart} · ${formatted.timePart}` }),
@@ -329,15 +337,32 @@ export function renderPortalView(ctx) {
 
     card.appendChild(
       el('div', { className: 'appointment-meta' }, [
+        el('span', { text: `Format: ${formatModality(appt.modality)}` }),
         el('span', { text: `Contact on file: ${appt.clientEmailMasked} · ${appt.clientPhoneMasked}` }),
         el('span', { text: `Timezone: ${appt.clientTimezone}` }),
       ])
     );
 
+    if (safeSessionLink && isUpcoming && appt.status === 'confirmed') {
+      card.appendChild(
+        el('div', { className: 'gcal-status-banner mb-sm' }, [
+          svgIcon('video', 16),
+          el('span', {}, [
+            'Session Link ready: ',
+            el(
+              'a',
+              { href: safeSessionLink, target: '_blank', rel: 'noopener noreferrer' },
+              ['Join Google Meet Session ', svgIcon('external', 13)]
+            ),
+          ]),
+        ])
+      );
+    }
+
     if (appt.intakeNotes) {
       card.appendChild(
         el('div', { className: 'notes-box' }, [
-          el('strong', { text: 'Your encrypted intake note: ' }),
+          el('strong', { text: 'Your encrypted pre-session note: ' }),
           appt.intakeNotes,
         ])
       );
@@ -364,12 +389,12 @@ export function renderPortalView(ctx) {
           el(
             'a',
             {
-              href: buildGoogleCalendarUrl(appt, profile.display_name),
+              href: safeGcalLink || buildGoogleCalendarUrl(appt, profile.practitioner_name),
               target: '_blank',
               rel: 'noopener noreferrer',
               className: 'btn btn-ghost btn-sm',
             },
-            ['Google Calendar ', svgIcon('external', 13)]
+            [safeGcalLink ? 'View Google Calendar Event ' : 'Add to Google Calendar ', svgIcon('external', 13)]
           ),
           el('button', {
             type: 'button',
@@ -398,7 +423,7 @@ export function renderPortalView(ctx) {
         el('h1', { text: 'My Therapy Sessions' }),
         el('p', {
           className: 'lead',
-          text: 'View upcoming appointments, download calendar invites, or reschedule privately.',
+          text: 'View upcoming appointments, access your Google Meet link, check payment status, or reschedule privately.',
         }),
       ])
     );

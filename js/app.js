@@ -1,27 +1,19 @@
-import { fetchPractice, fetchSessionState, logoutAccount } from './api.js';
-import { el, showToast, svgIcon } from './ui.js';
-import { renderAboutView } from './views/about.js';
-import { renderHomeView } from './views/home.js';
-import { renderMindfulnessView } from './views/mindfulness.js';
-import { renderPortalView } from './views/portal.js';
-import { renderPractitionerView } from './views/practitioner.js';
-import { renderScheduleView } from './views/schedule.js';
+import { fetchPractice, fetchSessionState } from './api.js?v=20261127d';
+import { el, showToast, svgIcon } from './ui.js?v=20261127d';
+import { renderAboutView } from './views/about.js?v=20261127d';
+import { renderHomeView } from './views/home.js?v=20261127d';
+import { renderMindfulnessView } from './views/mindfulness.js?v=20261127d';
+import { renderScheduleView } from './views/schedule.js?v=20261127i';
 
 const ROUTES = {
   '/': { title: 'Nymphaea Mind — Private Therapy Practice & Scheduling', render: renderHomeView },
   '/about': { title: 'Meet Nilofer | Nymphaea Mind', render: renderAboutView },
   '/schedule': { title: 'Schedule Therapy | Nymphaea Mind', render: renderScheduleView },
-  '/my-sessions': { title: 'My Sessions | Nymphaea Mind', render: renderPortalView },
   '/mindfulness': { title: 'Mindfulness Extras | Nymphaea Mind', render: renderMindfulnessView },
-  '/practitioner': { title: 'Practitioner Portal | Nymphaea Mind', render: renderPractitionerView },
 };
 
 const appState = {
   practice: null,
-  auth: {
-    user: null,
-    practitionerInitialized: false,
-  },
   activeCleanup: null,
 };
 
@@ -32,9 +24,14 @@ function normalizePath(pathname) {
 
 function updateThemeIcon() {
   const iconHost = document.getElementById('theme-toggle-icon');
-  if (!iconHost) return;
   const current = document.documentElement.getAttribute('data-theme') || 'light';
-  iconHost.replaceChildren(svgIcon(current === 'dark' ? 'sun' : 'moon', 18));
+  if (iconHost) {
+    iconHost.replaceChildren(svgIcon(current === 'dark' ? 'sun' : 'moon', 18));
+  }
+  const metaTheme = document.getElementById('theme-color-meta');
+  if (metaTheme) {
+    metaTheme.setAttribute('content', current === 'dark' ? '#171213' : '#fbf7f0');
+  }
 }
 
 function initThemeToggle() {
@@ -57,10 +54,23 @@ function initThemeToggle() {
 function initMobileNav() {
   const toggle = document.getElementById('nav-toggle');
   const nav = document.getElementById('primary-nav');
+  const header = document.getElementById('site-header');
   if (!toggle || !nav) return;
   toggle.addEventListener('click', () => {
     const isOpen = nav.classList.toggle('open');
     toggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+  });
+  document.addEventListener('click', (evt) => {
+    if (!nav.classList.contains('open')) return;
+    if (header && !header.contains(evt.target)) {
+      closeMobileNav();
+    }
+  });
+  document.addEventListener('keydown', (evt) => {
+    if (evt.key === 'Escape' && nav.classList.contains('open')) {
+      closeMobileNav();
+      toggle.focus();
+    }
   });
 }
 
@@ -69,41 +79,6 @@ function closeMobileNav() {
   const nav = document.getElementById('primary-nav');
   if (nav) nav.classList.remove('open');
   if (toggle) toggle.setAttribute('aria-expanded', 'false');
-}
-
-function renderHeaderAuth() {
-  const host = document.getElementById('header-auth-area');
-  if (!host) return;
-  host.replaceChildren();
-
-  if (!appState.auth.user) return;
-
-  const user = appState.auth.user;
-  host.appendChild(
-    el('span', { className: 'user-pill' }, [
-      el('span', { className: 'user-pill-dot', 'aria-hidden': 'true' }),
-      el('span', { text: user.role === 'practitioner' ? `${user.fullName} (Practitioner)` : user.fullName }),
-    ])
-  );
-  host.appendChild(
-    el('button', {
-      type: 'button',
-      className: 'btn btn-ghost btn-sm',
-      text: 'Sign Out',
-      onClick: handleLogout,
-    })
-  );
-}
-
-async function handleLogout() {
-  try {
-    await logoutAccount();
-  } catch {
-    // Even if request fails, clear local memory state and force fresh reload
-  }
-  appState.auth.user = null;
-  // Security requirement: clear client-side memory state and trigger full page reload on logout
-  window.location.href = '/';
 }
 
 function updateActiveNav(path) {
@@ -132,14 +107,6 @@ async function refreshPractice() {
   updateFooterMetadata();
 }
 
-function setAuthUser(user, practitionerInitialized = null) {
-  appState.auth.user = user;
-  if (typeof practitionerInitialized === 'boolean') {
-    appState.auth.practitionerInitialized = practitionerInitialized;
-  }
-  renderHeaderAuth();
-}
-
 function renderRoute(pathname, routeParams = {}) {
   const path = normalizePath(pathname);
   const route = ROUTES[path];
@@ -157,12 +124,9 @@ function renderRoute(pathname, routeParams = {}) {
 
   const view = route.render({
     practice: appState.practice,
-    auth: appState.auth,
     routeParams,
     navigate,
-    setAuthUser,
     refreshPractice,
-    onLogout: handleLogout,
   });
 
   root.replaceChildren(view.node);
@@ -207,14 +171,11 @@ async function bootstrap() {
   bindGlobalNavLinks();
 
   try {
-    const [sessionData, practiceData] = await Promise.all([
+    const [, practiceData] = await Promise.all([
       fetchSessionState(),
       fetchPractice(),
     ]);
-    appState.auth.user = sessionData.user || null;
-    appState.auth.practitionerInitialized = Boolean(sessionData.practitionerInitialized);
     appState.practice = practiceData;
-    renderHeaderAuth();
     updateFooterMetadata();
     renderRoute(window.location.pathname);
   } catch (err) {

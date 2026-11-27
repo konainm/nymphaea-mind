@@ -420,7 +420,7 @@ class NymphaeaMindTestSuite(unittest.TestCase):
         self.assertEqual(st_blk, 201)
 
         st_day, day_res, _, _ = prac.request(
-            "GET", f"/api/availability/day?serviceId=1&date={block_date}&tz=America/New_York"
+            "GET", f"/api/availability/day?serviceId=1&date={block_date}&tz=Asia/Kolkata"
         )
         self.assertEqual(st_day, 200)
         self.assertEqual(day_res["slots"], [])
@@ -438,7 +438,17 @@ class NymphaeaMindTestSuite(unittest.TestCase):
             self.assertEqual(st, 200, f"SPA route {route} failed")
             self.assertIn("Nymphaea Mind", raw.decode("utf-8"))
 
-        for asset in ("/css/styles.css", "/js/app.js", "/assets/emblem.jpg", "/assets/hero-sanctuary.jpg", "/assets/practice-space.jpg"):
+        for asset in (
+            "/css/styles.css",
+            "/js/app.js",
+            "/js/views/home.js",
+            "/js/views/schedule.js",
+            "/assets/emblem.jpg",
+            "/assets/nilofer-portrait.jpg",
+            "/assets/gpay-qr.png",
+            "/assets/hero-sanctuary.jpg",
+            "/assets/practice-space.jpg",
+        ):
             st, _, _, raw = c.request("GET", asset)
             self.assertEqual(st, 200, f"Asset {asset} failed")
             self.assertGreater(len(raw), 100)
@@ -460,6 +470,764 @@ class NymphaeaMindTestSuite(unittest.TestCase):
                 got_429 = True
                 break
         self.assertTrue(got_429, "Expected rate limiter to return 429 on repeated auth attempts")
+
+    def test_08_google_calendar_option_b_freebusy_sync_payment_and_requests(self) -> None:
+        """Verify Option B Google Calendar FreeBusy, event sync, privacy, payment confirmation, and custom time requests."""
+        from backend import google_calendar, notifications
+
+        # Clear auth rate-limit bucket from test_07 so practitioner login succeeds cleanly
+        server.RATE_LIMITER._hits.clear()
+
+        sent_emails: list[dict] = []
+
+        def mock_email_sender(to_email: str, subject: str, body: str, ics: str, fname: str) -> bool:
+            sent_emails.append(
+                {
+                    "to": to_email,
+                    "subject": subject,
+                    "body": body,
+                    "ics": ics,
+                    "filename": fname,
+                }
+            )
+            return True
+
+        notifications.set_email_sender_for_testing(mock_email_sender)
+
+        prac = TestClient(self.base_url)
+        prac.init_csrf()
+        st_in, _, _, _ = prac.request(
+            "POST",
+            "/api/auth/login",
+            {"email": "nilofer@nymphaeamind.test", "password": "calm-water-lily-practice-2026!"},
+        )
+        self.assertEqual(st_in, 200)
+
+        # Verify /api/practice exposes spec doc content (Rupees only, Google Meet only, zero international/USD) and zero secrets
+        st_p, pdata, _, _ = prac.request("GET", "/api/practice")
+        self.assertEqual(st_p, 200)
+        self.assertEqual(pdata["profile"]["practitioner_name"], "Nilofer Zafar")
+        self.assertEqual(pdata["profile"]["credentials"], "MA Psychology (Clinical)")
+        self.assertEqual(len(pdata["profile"]["faqs"]), 12)
+        self.assertGreaterEqual(len(pdata["services"]), 3)
+        for svc in pdata["services"]:
+            self.assertNotIn("$", svc["fee_display"])
+            self.assertEqual(svc["allows_in_person"], 0)
+        pub_dump = json.dumps(pdata)
+        self.assertNotIn("credentials_enc", pub_dump)
+        self.assertNotIn("international", pub_dump.lower())
+        self.assertNotIn("$", pub_dump)
+
+        # Mock Google Calendar API transport
+        recorded_calls: list[tuple[str, str, dict]] = []
+        busy_slot_holder: dict[str, tuple[str, str]] = {}
+
+        def mock_transport(method: str, url: str, headers: dict, body: bytes | None) -> tuple[int, bytes]:
+            payload_obj = {}
+            if body and headers.get("Content-Type", "").startswith("application/json"):
+                payload_obj = json.loads(body.decode("utf-8"))
+            recorded_calls.append((method, url, payload_obj))
+
+            if "oauth2.googleapis.com/token" in url:
+                return 200, json.dumps({"access_token": "mock-access-tok", "expires_in": 3600}).encode("utf-8")
+            if url.endswith("/freeBusy"):
+                busy_list = []
+                if "busy" in busy_slot_holder:
+                    b_start, b_end = busy_slot_holder["busy"]
+                    busy_list.append({"start": b_start, "end": b_end})
+                return 200, json.dumps(
+                    {"calendars": {"nilofer@calendar.test": {"busy": busy_list}}}
+                ).encode("utf-8")
+            if method == "GET" and "/calendars/" in url:
+                return 200, json.dumps(
+                    {"id": "nilofer@calendar.test", "summary": "Nilofer Therapy Calendar", "timeZone": "Asia/Kolkata"}
+                ).encode("utf-8")
+            if method == "POST" and "/events" in url:
+                return 200, json.dumps(
+                    {
+                        "id": "gcal_evt_12345",
+                        "htmlLink": "https://calendar.google.com/calendar/event?eid=mock123",
+                        "hangoutLink": "https://meet.google.com/abc-defg-hij",
+                    }
+                ).encode("utf-8")
+            if method == "PATCH" and "/events/" in url:
+                return 200, json.dumps({"id": "gcal_evt_12345"}).encode("utf-8")
+            if method == "DELETE" and "/events/" in url:
+                return 204, b""
+            return 404, b"{}"
+
+        google_calendar.set_http_transport_for_testing(mock_transport)
+        try:
+            # Configure Google Calendar via Practitioner Portal
+            st_gc, gc_res, _, _ = prac.request(
+                "POST",
+                "/api/practitioner/google-calendar",
+                {
+                    "enabled": True,
+                    "calendarId": "nilofer@calendar.test",
+                    "hostEmail": "nilofer.host@nymphaeamind.test",
+                    "appointmentScheduleUrl": "https://calendar.app.google/UC29q9EmHEpd1AXb6",
+                    "authMode": "oauth2",
+                    "confirmOnlyAfterPayment": True,
+                    "defaultSessionPlatform": "Google Meet",
+                    "sendCalendarInvites": True,
+                    "oauthClientId": "test-client-id.apps.googleusercontent.com",
+                    "oauthClientSecret": "super-secret-oauth-client-secret",
+                    "oauthRefreshToken": "super-secret-refresh-token",
+                },
+            )
+            self.assertEqual(st_gc, 200, f"Save Google Calendar failed: {gc_res}")
+            self.assertTrue(gc_res["googleCalendar"]["calendarConnected"])
+
+            # Verify Google credentials are AES-256-GCM encrypted in SQLite
+            conn = get_connection()
+            try:
+                row = conn.execute("SELECT credentials_enc FROM google_calendar_config WHERE id = 1").fetchone()
+                self.assertTrue(row["credentials_enc"].startswith("enc:v1:"))
+                self.assertNotIn("super-secret", row["credentials_enc"])
+            finally:
+                conn.close()
+
+            # Test connection button endpoint
+            st_test, test_res, _, _ = prac.request("POST", "/api/practitioner/google-calendar/test", {})
+            self.assertEqual(st_test, 200, f"GCal test failed: {test_res}")
+            self.assertTrue(test_res["ok"])
+
+            # Find two open slots on a future day and block the first one via Google FreeBusy
+            client = TestClient(self.base_url)
+            client.init_csrf()
+            first_slot = self._find_open_slot(client, service_id=1, tz="Asia/Kolkata")
+            first_start = datetime.fromisoformat(first_slot)
+            busy_slot_holder["busy"] = (
+                first_start.isoformat().replace("+00:00", "Z"),
+                (first_start + timedelta(minutes=60)).isoformat().replace("+00:00", "Z"),
+            )
+            google_calendar.clear_caches()
+
+            day_iso = first_start.astimezone(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+            st_day, day_res, _, _ = client.request(
+                "GET", f"/api/availability/day?serviceId=1&date={day_iso}&tz=Asia/Kolkata"
+            )
+            self.assertEqual(st_day, 200)
+            self.assertTrue(day_res["googleCalendarSynced"])
+            returned_starts = [s["startUtc"] for s in day_res["slots"]]
+            self.assertNotIn(first_slot, returned_starts, "Google FreeBusy slot must be hidden!")
+
+            # Pick an unblocked slot and book WITHOUT payment ref -> Pending hold
+            open_slot = returned_starts[0] if returned_starts else self._find_open_slot(client, service_id=1, tz="Asia/Kolkata")
+            secret_reason = "Very sensitive panic and trauma history that must stay off Google Calendar."
+            st_bk, bk_data, _, _ = client.request(
+                "POST",
+                "/api/appointments/book-with-account",
+                {
+                    "fullName": "Priya Nair",
+                    "email": "priya@example.com",
+                    "password": "gentle-lotus-morning-2026!",
+                    "serviceId": 1,
+                    "modality": "telehealth",
+                    "slotStartUtc": open_slot,
+                    "clientTimezone": "Asia/Kolkata",
+                    "phone": "+91 98765 43210",
+                    "intakeNotes": secret_reason,
+                    "confidentialityAccepted": True,
+                    "consentAccepted": True,
+                    "paymentMethod": "upi",
+                    "reminderOptIn": True,
+                },
+            )
+            self.assertEqual(st_bk, 201, f"Pending booking failed: {bk_data}")
+            appt = bk_data["appointment"]
+            self.assertEqual(appt["status"], "pending")
+            self.assertEqual(appt["paymentStatus"], "pending")
+            self.assertEqual(appt["googleSyncStatus"], "pending_payment")
+
+            # Client cannot call practitioner confirm-payment or google-calendar endpoints (403 RBAC)
+            st_forbid, _, _, _ = client.request(
+                "POST", f"/api/practitioner/appointments/{appt['id']}/confirm-payment", {}
+            )
+            self.assertEqual(st_forbid, 403)
+
+            # Practitioner confirms payment -> status becomes confirmed + Google Calendar event + Meet link created!
+            st_conf, conf_res, _, _ = prac.request(
+                "POST",
+                f"/api/practitioner/appointments/{appt['id']}/confirm-payment",
+                {"paymentReference": "UPI-99887766"},
+            )
+            self.assertEqual(st_conf, 200, f"Confirm payment failed: {conf_res}")
+            synced_appt = conf_res["appointment"]
+            self.assertEqual(synced_appt["status"], "confirmed")
+            self.assertEqual(synced_appt["paymentStatus"], "paid")
+            self.assertEqual(synced_appt["googleSyncStatus"], "synced")
+            self.assertEqual(synced_appt["sessionLink"], "https://meet.google.com/abc-defg-hij")
+
+            # Privacy & completeness check: Google Calendar event has both client & host attendees, Meet link, fee, and ZERO clinical notes!
+            insert_calls = [c for c in recorded_calls if c[0] == "POST" and "/events" in c[1]]
+            self.assertEqual(len(insert_calls), 1)
+            event_payload = insert_calls[0][2]
+            event_payload_str = json.dumps(event_payload)
+            self.assertNotIn("trauma", event_payload_str.lower())
+            self.assertNotIn("panic", event_payload_str.lower())
+            self.assertIn("hangoutsMeet", event_payload_str)
+            self.assertIn("Priya Nair", event_payload["summary"])
+            attendee_emails = {a["email"] for a in event_payload.get("attendees", [])}
+            self.assertIn("priya@example.com", attendee_emails)
+            self.assertIn("nilofer.host@nymphaeamind.test", attendee_emails)
+
+            # Verify confirmation emails with .ics meeting invite were sent to BOTH client and host
+            client_mails = [m for m in sent_emails if m["to"] == "priya@example.com"]
+            host_mails = [m for m in sent_emails if m["to"] == "nilofer.host@nymphaeamind.test"]
+            self.assertGreaterEqual(len(client_mails), 1)
+            self.assertGreaterEqual(len(host_mails), 1)
+            self.assertIn("BEGIN:VCALENDAR", client_mails[-1]["ics"])
+            self.assertIn("https://meet.google.com/abc-defg-hij", client_mails[-1]["body"])
+            self.assertNotIn("trauma", client_mails[-1]["body"].lower())
+            self.assertIn("BEGIN:VCALENDAR", host_mails[-1]["ics"])
+            self.assertIn("Priya Nair", host_mails[-1]["body"])
+            self.assertIn("https://meet.google.com/abc-defg-hij", host_mails[-1]["body"])
+
+            # Cancel appointment -> verify Google Calendar events.delete is invoked!
+            st_can, can_res, _, _ = client.request(
+                "POST", f"/api/client/appointments/{appt['id']}/cancel", {"reason": "Need another week"}
+            )
+            self.assertEqual(st_can, 200)
+            self.assertTrue(can_res["appointment"]["googleEventDeleted"])
+            delete_calls = [c for c in recorded_calls if c[0] == "DELETE" and "/events/gcal_evt_12345" in c[1]]
+            self.assertEqual(len(delete_calls), 1)
+
+            # Custom time request fallback
+            st_req, req_res, _, _ = client.request(
+                "POST",
+                "/api/appointment-requests",
+                {
+                    "serviceId": 2,
+                    "fullName": "Priya Nair",
+                    "email": "priya@example.com",
+                    "phone": "+91 98765 43210",
+                    "clientTimezone": "Asia/Kolkata",
+                    "preferredWindows": "Weekdays after 7:30 PM IST",
+                    "reason": "Couples communication support",
+                },
+            )
+            self.assertEqual(st_req, 201, f"Custom time request failed: {req_res}")
+
+            # Verify request appears on practitioner dashboard and phone/reason are encrypted in SQLite
+            conn = get_connection()
+            try:
+                rrow = conn.execute(
+                    "SELECT phone_enc, reason_enc FROM appointment_requests WHERE id = ?",
+                    (req_res["requestId"],),
+                ).fetchone()
+                self.assertTrue(rrow["phone_enc"].startswith("enc:v1:"))
+                self.assertTrue(rrow["reason_enc"].startswith("enc:v1:"))
+                self.assertNotIn("43210", rrow["phone_enc"])
+                self.assertNotIn("Couples", rrow["reason_enc"])
+            finally:
+                conn.close()
+
+            st_dash, dash_data, _, _ = prac.request("GET", "/api/practitioner/dashboard")
+            self.assertEqual(st_dash, 200)
+            self.assertGreaterEqual(len(dash_data["appointmentRequests"]), 1)
+            self.assertGreaterEqual(len(dash_data["notifications"]), 1)
+            # Verify no clinical notes leaked into notifications log
+            notif_dump = json.dumps(dash_data["notifications"])
+            self.assertNotIn("trauma", notif_dump.lower())
+
+            # Direct single-form guest booking (no password/account needed, still CSRF + encrypted + atomic)
+            guest = TestClient(self.base_url)
+            guest.init_csrf()
+            guest_slot = self._find_open_slot(guest, service_id=1, tz="Asia/Kolkata")
+            # Missing CSRF -> 403
+            st_no_csrf, _, _, _ = guest.request(
+                "POST",
+                "/api/appointments/book",
+                {
+                    "fullName": "Aarav Mehta",
+                    "email": "aarav@example.com",
+                    "phone": "+91 91234 56789",
+                    "serviceId": 1,
+                    "modality": "telehealth",
+                    "slotStartUtc": guest_slot,
+                    "clientTimezone": "Asia/Kolkata",
+                    "confidentialityAccepted": True,
+                    "consentAccepted": True,
+                    "paymentMethod": "upi",
+                    "paymentReference": "UPI-GUEST-001",
+                },
+                include_csrf=False,
+            )
+            self.assertEqual(st_no_csrf, 403)
+
+            st_guest, gdata, _, _ = guest.request(
+                "POST",
+                "/api/appointments/book",
+                {
+                    "fullName": "Aarav Mehta",
+                    "email": "aarav@example.com",
+                    "phone": "+91 91234 56789",
+                    "serviceId": 1,
+                    "modality": "telehealth",
+                    "slotStartUtc": guest_slot,
+                    "clientTimezone": "Asia/Kolkata",
+                    "intakeNotes": "Seeking support for anxiety and transitions.",
+                    "confidentialityAccepted": True,
+                    "consentAccepted": True,
+                    "paymentMethod": "upi",
+                    "paymentReference": "UPI-GUEST-001",
+                },
+            )
+            self.assertEqual(st_guest, 201, f"Direct booking failed: {gdata}")
+            self.assertEqual(gdata["appointment"]["status"], "confirmed")
+            self.assertEqual(gdata["appointment"]["googleSyncStatus"], "synced")
+            self.assertEqual(gdata["appointment"]["sessionLink"], "https://meet.google.com/abc-defg-hij")
+
+            # Verify phone & notes are encrypted at rest for direct guest booking too
+            conn = get_connection()
+            try:
+                grow = conn.execute(
+                    "SELECT client_phone_enc, intake_notes_enc FROM appointments WHERE id = ?",
+                    (gdata["appointment"]["id"],),
+                ).fetchone()
+                self.assertTrue(grow["client_phone_enc"].startswith("enc:v1:"))
+                self.assertTrue(grow["intake_notes_enc"].startswith("enc:v1:"))
+                self.assertNotIn("56789", grow["client_phone_enc"])
+                self.assertNotIn("anxiety", grow["intake_notes_enc"])
+            finally:
+                conn.close()
+            # Switch to immediate sync mode (confirmOnlyAfterPayment=False) and verify direct booking without payment ref syncs immediately!
+            st_gc2, _, _, _ = prac.request(
+                "POST",
+                "/api/practitioner/google-calendar",
+                {
+                    "enabled": True,
+                    "calendarId": "nilofer@calendar.test",
+                    "hostEmail": "nilofer.host@nymphaeamind.test",
+                    "authMode": "oauth2",
+                    "confirmOnlyAfterPayment": False,
+                    "defaultSessionPlatform": "Google Meet",
+                    "sendCalendarInvites": True,
+                },
+            )
+            self.assertEqual(st_gc2, 200)
+            sent_emails.clear()
+            guest_slot_2 = self._find_open_slot(guest, service_id=1, tz="Asia/Kolkata")
+            st_guest2, gdata2, _, _ = guest.request(
+                "POST",
+                "/api/appointments/book",
+                {
+                    "fullName": "Meera Sen",
+                    "email": "meera@example.com",
+                    "phone": "+91 98111 22334",
+                    "serviceId": 1,
+                    "modality": "telehealth",
+                    "slotStartUtc": guest_slot_2,
+                    "clientTimezone": "Asia/Kolkata",
+                    "confidentialityAccepted": True,
+                    "consentAccepted": True,
+                    "paymentMethod": "upi",
+                },
+            )
+            self.assertEqual(st_guest2, 201, f"Immediate direct booking failed: {gdata2}")
+            self.assertEqual(gdata2["appointment"]["status"], "confirmed")
+            self.assertEqual(gdata2["appointment"]["googleSyncStatus"], "synced")
+            self.assertEqual({m["to"] for m in sent_emails}, {"meera@example.com", "nilofer.host@nymphaeamind.test"})
+        finally:
+            google_calendar.set_http_transport_for_testing(None)
+            notifications.set_email_sender_for_testing(None)
+
+    def test_09_automated_calendar_windows_ical_rrule_and_live_poller(self) -> None:
+        """Verify automated Google Calendar iCal/API 'Available' window sync, RRULE/EXDATE, SSRF protection, and live updates."""
+        from zoneinfo import ZoneInfo
+        from backend import calendar_sync, google_calendar
+
+        server.RATE_LIMITER._hits.clear()
+        prac = TestClient(self.base_url)
+        prac.init_csrf()
+        st_in, _, _, _ = prac.request(
+            "POST",
+            "/api/auth/login",
+            {"email": "nilofer@nymphaeamind.test", "password": "calm-water-lily-practice-2026!"},
+        )
+        self.assertEqual(st_in, 200)
+
+        # 1. SSRF Protection: reject untrusted / non-Google / non-HTTPS iCal URLs
+        for bad_url in (
+            "http://calendar.google.com/calendar/ical/test/private-123/basic.ics",
+            "https://evil.example.com/calendar/ical/test/basic.ics",
+            "https://127.0.0.1/calendar/ical/test/basic.ics",
+            "https://calendar.google.com/calendar/other/basic.ics",
+            "https://calendar.google.com/calendar/ical/test/basic.ics?redirect=http://evil",
+        ):
+            st_bad, _, _, _ = prac.request(
+                "POST",
+                "/api/practitioner/google-calendar",
+                {
+                    "enabled": True,
+                    "calendarId": "primary",
+                    "authMode": "oauth2",
+                    "availabilityMode": "calendar_windows",
+                    "icalAvailabilityUrl": bad_url,
+                },
+            )
+            self.assertEqual(st_bad, 400, f"Expected SSRF/validation rejection for {bad_url}")
+
+        ist = ZoneInfo("Asia/Kolkata")
+        today_ist = datetime.now(ist).date()
+        tomorrow_ist = today_ist + timedelta(days=1)
+        day_skip = today_ist + timedelta(days=5)
+        day_open = today_ist + timedelta(days=6)
+        day_moved = today_ist + timedelta(days=8)
+
+        def ics_dt(d, hh, mm):
+            return f"{d.strftime('%Y%m%d')}T{hh:02d}{mm:02d}00"
+
+        ics_v1 = "\r\n".join(
+            [
+                "BEGIN:VCALENDAR",
+                "VERSION:2.0",
+                "X-WR-TIMEZONE:Asia/Kolkata",
+                "BEGIN:VEVENT",
+                "UID:avail-series-1@google.com",
+                "SUMMARY:Available for Therapy",
+                f"DTSTART;TZID=Asia/Kolkata:{ics_dt(day_skip, 14, 0)}",
+                f"DTEND;TZID=Asia/Kolkata:{ics_dt(day_skip, 17, 0)}",
+                "RRULE:FREQ=DAILY;COUNT=2",
+                f"EXDATE;TZID=Asia/Kolkata:{ics_dt(day_skip, 14, 0)}",
+                "TRANSP:OPAQUE",
+                "END:VEVENT",
+                "BEGIN:VEVENT",
+                "UID:busy-block-1@google.com",
+                "SUMMARY:Personal Meeting",
+                f"DTSTART;TZID=Asia/Kolkata:{ics_dt(day_open, 14, 0)}",
+                f"DTEND;TZID=Asia/Kolkata:{ics_dt(day_open, 15, 0)}",
+                "TRANSP:OPAQUE",
+                "END:VEVENT",
+                "END:VCALENDAR",
+                "",
+            ]
+        )
+
+        ics_v2 = "\r\n".join(
+            [
+                "BEGIN:VCALENDAR",
+                "VERSION:2.0",
+                "X-WR-TIMEZONE:Asia/Kolkata",
+                "BEGIN:VEVENT",
+                "UID:avail-moved-2@google.com",
+                "SUMMARY:Open",
+                f"DTSTART;TZID=Asia/Kolkata:{ics_dt(day_moved, 11, 0)}",
+                f"DTEND;TZID=Asia/Kolkata:{ics_dt(day_moved, 13, 0)}",
+                "TRANSP:TRANSPARENT",
+                "END:VEVENT",
+                "END:VCALENDAR",
+                "",
+            ]
+        )
+
+        feed_state = {"ics": ics_v1, "api_events": None}
+        secret_ical_url = "https://calendar.google.com/calendar/ical/nilofer%40example.com/private-supersecret999/basic.ics"
+
+        def mock_transport(method: str, url: str, headers: dict, body: bytes | None) -> tuple[int, bytes]:
+            if url == secret_ical_url:
+                return 200, feed_state["ics"].encode("utf-8")
+            if "oauth2.googleapis.com/token" in url:
+                return 200, json.dumps({"access_token": "tok-sync", "expires_in": 3600}).encode("utf-8")
+            if method == "GET" and "/events?" in url and feed_state["api_events"] is not None:
+                return 200, json.dumps({"kind": "calendar#events", "items": feed_state["api_events"]}).encode("utf-8")
+            if method == "POST" and "/events?" in url:
+                return 200, json.dumps(
+                    {
+                        "id": "gcal_evt_win_1",
+                        "htmlLink": "https://calendar.google.com/calendar/event?eid=win1",
+                        "hangoutLink": "https://meet.google.com/win-sync-abc",
+                    }
+                ).encode("utf-8")
+            return 404, b"{}"
+
+        google_calendar.set_http_transport_for_testing(mock_transport)
+        try:
+            # 2. Save Google Calendar iCal config (strict calendar_windows mode, clear OAuth creds from test_08)
+            st_sv, sv_res, _, _ = prac.request(
+                "POST",
+                "/api/practitioner/google-calendar",
+                {
+                    "enabled": True,
+                    "calendarId": "primary",
+                    "authMode": "oauth2",
+                    "clearCredentials": True,
+                    "availabilityMode": "calendar_windows",
+                    "availabilityKeyword": "Available,Open,Therapy Hours",
+                    "icalAvailabilityUrl": secret_ical_url,
+                    "pollIntervalSeconds": 30,
+                },
+            )
+            self.assertEqual(st_sv, 200, f"Save iCal config failed: {sv_res}")
+            self.assertTrue(sv_res["googleCalendar"]["availabilitySynced"])
+            self.assertTrue(sv_res["googleCalendar"]["hasIcalAvailabilityUrl"])
+            self.assertEqual(sv_res["syncResult"]["windowCount"], 1)
+            self.assertEqual(sv_res["syncResult"]["busyCount"], 1)
+            self.assertNotIn("private-supersecret999", json.dumps(sv_res))
+
+            # Verify secret iCal URL is encrypted at rest in SQLite
+            conn = get_connection()
+            try:
+                row = conn.execute("SELECT ical_availability_url_enc FROM google_calendar_config WHERE id = 1").fetchone()
+                self.assertTrue(row["ical_availability_url_enc"].startswith("enc:v1:"))
+                self.assertNotIn("private-supersecret999", row["ical_availability_url_enc"])
+            finally:
+                conn.close()
+
+            # 3. Tomorrow & EXDATE-skipped day must have ZERO slots (no stale local weekly fallback!)
+            visitor = TestClient(self.base_url)
+            visitor.init_csrf()
+            st_tmrw, tmrw_res, _, _ = visitor.request(
+                "GET", f"/api/availability/day?serviceId=1&date={tomorrow_ist.isoformat()}&tz=Asia/Kolkata"
+            )
+            self.assertEqual(st_tmrw, 200)
+            self.assertEqual(tmrw_res["slots"], [])
+            self.assertEqual(tmrw_res["availabilitySource"], "google_calendar_windows")
+
+            st_skip, skip_res, _, _ = visitor.request(
+                "GET", f"/api/availability/day?serviceId=1&date={day_skip.isoformat()}&tz=Asia/Kolkata"
+            )
+            self.assertEqual(st_skip, 200)
+            self.assertEqual(skip_res["slots"], [])
+
+            # 4. Next available session must jump straight to day_open at 3:00 PM IST (2:00-3:00 PM was blocked by Personal Meeting!)
+            st_next, next_res, _, _ = visitor.request(
+                "GET", "/api/availability/next?serviceId=1&tz=Asia/Kolkata"
+            )
+            self.assertEqual(st_next, 200)
+            self.assertIsNotNone(next_res["nextSlot"])
+            self.assertEqual(next_res["nextSlot"]["localDate"], day_open.isoformat())
+            self.assertEqual(next_res["nextSlot"]["localLabel"], "3:00 PM")
+
+            # 5. Simulate host updating Google Calendar -> moving open window to day_moved 11:00 AM IST
+            feed_state["ics"] = ics_v2
+            st_sync, sync_res, _, _ = prac.request("POST", "/api/practitioner/google-calendar/sync-now", {})
+            self.assertEqual(st_sync, 200, f"Manual sync failed: {sync_res}")
+            self.assertEqual(sync_res["syncResult"]["windowCount"], 1)
+            self.assertEqual(sync_res["syncResult"]["busyCount"], 0)
+
+            st_next2, next_res2, _, _ = visitor.request(
+                "GET", "/api/availability/next?serviceId=1&tz=Asia/Kolkata"
+            )
+            self.assertEqual(st_next2, 200)
+            self.assertEqual(next_res2["nextSlot"]["localDate"], day_moved.isoformat())
+            self.assertEqual(next_res2["nextSlot"]["localLabel"], "11:00 AM")
+
+            # Old day_open now has zero slots!
+            st_old, old_res, _, _ = visitor.request(
+                "GET", f"/api/availability/day?serviceId=1&date={day_open.isoformat()}&tz=Asia/Kolkata"
+            )
+            self.assertEqual(st_old, 200)
+            self.assertEqual(old_res["slots"], [])
+
+            # 6. Trying to book a time OUTSIDE Google Calendar's synced window fails with 409; inside succeeds with 201!
+            outside_utc = datetime(
+                day_open.year, day_open.month, day_open.day, 15, 0, tzinfo=ist
+            ).astimezone(timezone.utc).isoformat()
+            st_out, _, _, _ = visitor.request(
+                "POST",
+                "/api/appointments/book",
+                {
+                    "fullName": "Outside Slot Client",
+                    "email": "outside@example.com",
+                    "phone": "+91 90000 11111",
+                    "serviceId": 1,
+                    "modality": "telehealth",
+                    "slotStartUtc": outside_utc,
+                    "clientTimezone": "Asia/Kolkata",
+                    "confidentialityAccepted": True,
+                    "consentAccepted": True,
+                    "paymentMethod": "upi",
+                },
+            )
+            self.assertEqual(st_out, 409)
+
+            inside_utc = next_res2["nextSlot"]["startUtc"]
+            st_ok, ok_data, _, _ = visitor.request(
+                "POST",
+                "/api/appointments/book",
+                {
+                    "fullName": "Synced Slot Client",
+                    "email": "synced@example.com",
+                    "phone": "+91 90000 22222",
+                    "serviceId": 1,
+                    "modality": "telehealth",
+                    "slotStartUtc": inside_utc,
+                    "clientTimezone": "Asia/Kolkata",
+                    "confidentialityAccepted": True,
+                    "consentAccepted": True,
+                    "paymentMethod": "upi",
+                },
+            )
+            self.assertEqual(st_ok, 201, f"Booking inside Google Calendar window failed: {ok_data}")
+
+            # 7. Also verify OAuth API `events.list` window sync works identically!
+            day_api = today_ist + timedelta(days=10)
+            feed_state["api_events"] = [
+                {
+                    "id": "api-avail-1",
+                    "status": "confirmed",
+                    "summary": "Available",
+                    "transparency": "opaque",
+                    "start": {"dateTime": datetime(day_api.year, day_api.month, day_api.day, 16, 0, tzinfo=ist).isoformat()},
+                    "end": {"dateTime": datetime(day_api.year, day_api.month, day_api.day, 18, 0, tzinfo=ist).isoformat()},
+                }
+            ]
+            st_api_cfg, api_cfg_res, _, _ = prac.request(
+                "POST",
+                "/api/practitioner/google-calendar",
+                {
+                    "enabled": True,
+                    "calendarId": "primary",
+                    "authMode": "oauth2",
+                    "clearIcalUrls": True,
+                    "availabilityMode": "calendar_windows",
+                    "oauthClientId": "cid",
+                    "oauthClientSecret": "csec",
+                    "oauthRefreshToken": "rtok",
+                },
+            )
+            self.assertEqual(st_api_cfg, 200, f"API windows config failed: {api_cfg_res}")
+            st_next3, next_res3, _, _ = visitor.request(
+                "GET", "/api/availability/next?serviceId=1&tz=Asia/Kolkata"
+            )
+            self.assertEqual(st_next3, 200)
+            self.assertEqual(next_res3["nextSlot"]["localDate"], day_api.isoformat())
+            self.assertEqual(next_res3["nextSlot"]["localLabel"], "4:00 PM")
+
+            # Verify CalendarSyncPoller starts and stops cleanly
+            calendar_sync.start_sync_poller()
+            calendar_sync.trigger_background_sync()
+            calendar_sync.stop_sync_poller()
+        finally:
+            calendar_sync.stop_sync_poller()
+            google_calendar.set_http_transport_for_testing(None)
+
+    def test_10_gpay_only_payment_gate_and_google_calendar_embed(self) -> None:
+        """Verify GPay-only payment configuration, CSP frame-src allow-list, and GPay payment gate before embed."""
+        from backend import notifications
+
+        server.RATE_LIMITER._hits.clear()
+        sent_emails: list[dict] = []
+
+        def mock_sender(to_email: str, subject: str, body: str, ics: str, fname: str) -> bool:
+            sent_emails.append({"to": to_email, "subject": subject, "body": body})
+            return True
+
+        notifications.set_email_sender_for_testing(mock_sender)
+        try:
+            c = TestClient(self.base_url)
+            st_home, _, headers_home, _ = c.request("GET", "/")
+            self.assertEqual(st_home, 200)
+            csp = headers_home.get("Content-Security-Policy", "")
+            self.assertIn("frame-src https://calendar.google.com", csp)
+            self.assertIn("frame-ancestors 'none'", csp)
+            self.assertEqual(headers_home.get("X-Frame-Options"), "DENY")
+
+            st_p, pdata, _, _ = c.request("GET", "/api/practice")
+            self.assertEqual(st_p, 200)
+            methods = pdata["profile"]["payment_methods"]
+            self.assertEqual(len(methods), 1)
+            self.assertEqual(methods[0]["id"], "gpay")
+            self.assertIn("Google Pay", methods[0]["label"])
+            pub_text = json.dumps(pdata).lower()
+            self.assertNotIn("bank transfer", pub_text)
+            self.assertNotIn("neft", pub_text)
+            self.assertNotIn("phonepe", pub_text)
+            self.assertNotIn("paytm", pub_text)
+            self.assertTrue(
+                pdata["googleCalendar"]["appointmentEmbedUrl"].startswith(
+                    "https://calendar.google.com/calendar/appointments/schedules/"
+                )
+            )
+
+            # Reject missing CSRF token
+            st_nocsrf, _, _, _ = c.request(
+                "POST",
+                "/api/payment-submissions",
+                {"serviceId": 1, "fullName": "Test", "email": "t@example.com"},
+                include_csrf=False,
+            )
+            self.assertEqual(st_nocsrf, 403)
+
+            c.init_csrf()
+            # Reject missing/short GPay Transaction ID
+            st_short, _, _, _ = c.request(
+                "POST",
+                "/api/payment-submissions",
+                {
+                    "serviceId": 1,
+                    "fullName": "Riya Kapoor",
+                    "email": "riya@example.com",
+                    "phone": "+91 98200 12345",
+                    "gpayTransactionId": "123",
+                    "confidentialityAccepted": True,
+                    "consentAccepted": True,
+                    "paymentCompletedConfirmed": True,
+                },
+            )
+            self.assertEqual(st_short, 400)
+
+            # Reject when paymentCompletedConfirmed is False
+            st_unpaid, _, _, _ = c.request(
+                "POST",
+                "/api/payment-submissions",
+                {
+                    "serviceId": 1,
+                    "fullName": "Riya Kapoor",
+                    "email": "riya@example.com",
+                    "phone": "+91 98200 12345",
+                    "gpayTransactionId": "432198765432",
+                    "confidentialityAccepted": True,
+                    "consentAccepted": True,
+                    "paymentCompletedConfirmed": False,
+                },
+            )
+            self.assertEqual(st_unpaid, 400)
+
+            # Valid GPay submission succeeds, encrypts PII, unlocks Google Calendar embed, and alerts client
+            secret_note = "Very private anxiety context that must stay encrypted."
+            st_ok, ok_res, _, _ = c.request(
+                "POST",
+                "/api/payment-submissions",
+                {
+                    "serviceId": 1,
+                    "fullName": "Riya Kapoor",
+                    "email": "riya@example.com",
+                    "phone": "+91 98200 12345",
+                    "gpayTransactionId": "432198765432",
+                    "intakeNotes": secret_note,
+                    "confidentialityAccepted": True,
+                    "consentAccepted": True,
+                    "paymentCompletedConfirmed": True,
+                },
+            )
+            self.assertEqual(st_ok, 201, f"Valid GPay submission failed: {ok_res}")
+            self.assertTrue(ok_res["paymentSubmission"]["paymentCode"].startswith("NM-GPAY-"))
+            self.assertEqual(ok_res["paymentSubmission"]["paymentMethod"], "gpay")
+            self.assertEqual(ok_res["paymentSubmission"]["gpayTransactionId"], "432198765432")
+            self.assertTrue(ok_res["embedUrl"].startswith("https://calendar.google.com/calendar/appointments/schedules/"))
+
+            conn = get_connection()
+            try:
+                row = conn.execute(
+                    "SELECT phone_enc, intake_notes_enc FROM payment_submissions WHERE id = ?",
+                    (ok_res["paymentSubmission"]["id"],),
+                ).fetchone()
+                self.assertTrue(row["phone_enc"].startswith("enc:v1:"))
+                self.assertTrue(row["intake_notes_enc"].startswith("enc:v1:"))
+                self.assertNotIn("12345", row["phone_enc"])
+                self.assertNotIn("anxiety", row["intake_notes_enc"])
+            finally:
+                conn.close()
+
+            self.assertTrue(any(m["to"] == "riya@example.com" for m in sent_emails))
+            for m in sent_emails:
+                self.assertNotIn("anxiety", m["body"])
+        finally:
+            notifications.set_email_sender_for_testing(None)
 
 
 if __name__ == "__main__":
