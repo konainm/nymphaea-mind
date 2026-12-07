@@ -1,4 +1,5 @@
 import { submitAppointmentRequest, submitGpayPayment } from '../api.js';
+import { assetUrl } from '../static-data.js';
 import {
   closeModal,
   el,
@@ -25,6 +26,38 @@ function copyToClipboard(text, successMsg) {
   }
 }
 
+/**
+ * Extracts a numeric INR amount from a fee display string such as
+ * "₹2,000 / $145 · 50 min" -> "2000" for constructing a safe UPI deep link.
+ */
+function extractInrAmount(feeDisplay) {
+  const match = String(feeDisplay || '').match(/₹\s*([\d,]+)/);
+  if (!match) return '';
+  return match[1].replace(/,/g, '');
+}
+
+/**
+ * Builds a strictly validated upi://pay deep link for mobile GPay / UPI apps.
+ */
+function buildUpiPayUrl({ upiId, payeeName, amountInr, note }) {
+  const cleanId = String(upiId || '').trim();
+  if (!/^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$/.test(cleanId)) {
+    return '';
+  }
+  const params = new URLSearchParams({
+    pa: cleanId,
+    pn: String(payeeName || 'Nymphaea Mind').slice(0, 60),
+    cu: 'INR',
+  });
+  if (amountInr && /^\d+$/.test(amountInr)) {
+    params.set('am', amountInr);
+  }
+  if (note) {
+    params.set('tn', String(note).slice(0, 60));
+  }
+  return `upi://pay?${params.toString()}`;
+}
+
 export function renderScheduleView(ctx) {
   const { practice, routeParams = {} } = ctx;
   const services = practice.services || [];
@@ -40,6 +73,7 @@ export function renderScheduleView(ctx) {
 
   const state = {
     service: initialService,
+    activeStep: 1,
     timezone: getBrowserTimezone(scheduling.timezone || 'Asia/Kolkata'),
     paymentSubmission: null,
     form: {
@@ -65,7 +99,7 @@ export function renderScheduleView(ctx) {
     const body = el('div', { className: 'gpay-qr-modal-body' }, [
       el('p', { className: 'mb-sm', text: `Scan with Google Pay (GPay) to pay for ${feeLabel}.` }),
       el('img', {
-        src: '/assets/gpay-qr.png',
+        src: assetUrl('assets/gpay-qr.png'),
         alt: 'Enlarged Google Pay (GPay) QR code',
         className: 'gpay-qr-modal-img',
       }),
@@ -164,6 +198,7 @@ export function renderScheduleView(ctx) {
             type: 'text',
             className: 'input',
             required: true,
+            autocomplete: 'name',
             value: reqDraft.fullName,
             onInput: (e) => {
               reqDraft.fullName = e.target.value;
@@ -175,8 +210,10 @@ export function renderScheduleView(ctx) {
           el('input', {
             id: 'req-phone',
             type: 'tel',
+            inputmode: 'tel',
             className: 'input',
             required: true,
+            autocomplete: 'tel',
             placeholder: '+91 98765 43210',
             value: reqDraft.phone,
             onInput: (e) => {
@@ -189,8 +226,10 @@ export function renderScheduleView(ctx) {
           el('input', {
             id: 'req-email',
             type: 'email',
+            inputmode: 'email',
             className: 'input',
             required: true,
+            autocomplete: 'email',
             value: reqDraft.email,
             onInput: (e) => {
               reqDraft.email = e.target.value;
@@ -244,11 +283,111 @@ export function renderScheduleView(ctx) {
     referrerpolicy: 'no-referrer-when-downgrade',
   });
 
-  const serviceStripHost = el('div', { className: 'grid-3 mb-lg' });
+  const stepNavHost = el('nav', {
+    className: 'booking-step-nav',
+    'aria-label': 'Booking steps',
+  });
+  const serviceSectionHost = el('div', { id: 'booking-step-session', className: 'booking-step-anchor' });
+  const serviceStripHost = el('div', { className: 'grid-3 booking-service-grid mb-lg' });
+  serviceSectionHost.appendChild(serviceStripHost);
+
   const paymentPanelHost = el('aside', {
-    className: 'surface-card gpay-side-panel',
+    id: 'booking-step-payment',
+    className: 'surface-card gpay-side-panel booking-step-anchor',
     'aria-label': 'Google Pay payment confirmation',
   });
+  const mobileBarHost = el('div', {
+    className: 'mobile-booking-bar',
+    role: 'region',
+    'aria-label': 'Selected session summary',
+  });
+
+  function scrollToStep(stepNum) {
+    state.activeStep = stepNum;
+    renderStepNav();
+    renderMobileBar();
+    const ids = {
+      1: 'booking-step-session',
+      2: 'booking-step-calendar',
+      3: 'booking-step-payment',
+    };
+    const target = root.querySelector(`#${ids[stepNum]}`);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
+  function renderStepNav() {
+    stepNavHost.replaceChildren();
+    const steps = [
+      { num: 1, label: 'Session' },
+      { num: 2, label: 'Pick Slot' },
+      { num: 3, label: 'Pay & Confirm' },
+    ];
+    for (const st of steps) {
+      const isActive = state.activeStep === st.num;
+      const isDone =
+        (st.num === 1 && Boolean(state.service) && state.activeStep > 1) ||
+        (st.num === 3 && Boolean(state.paymentSubmission));
+      const cls = [
+        'booking-step-pill',
+        isActive ? 'active' : '',
+        isDone ? 'done' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      stepNavHost.appendChild(
+        el(
+          'button',
+          {
+            type: 'button',
+            className: cls,
+            'aria-current': isActive ? 'step' : null,
+            onClick: () => scrollToStep(st.num),
+          },
+          [
+            el('span', { className: 'booking-step-num', text: isDone ? '✓' : String(st.num) }),
+            el('span', { className: 'booking-step-label', text: st.label }),
+          ]
+        )
+      );
+    }
+  }
+
+  function renderMobileBar() {
+    mobileBarHost.replaceChildren();
+    const svcName = state.service ? state.service.name : 'Choose a session';
+    const svcFee = state.service ? state.service.fee_display : 'INR & USD rates';
+
+    let ctaText = 'Pick Time Slot →';
+    let ctaAction = () => scrollToStep(2);
+
+    if (state.paymentSubmission) {
+      ctaText = 'View Calendar ↑';
+      ctaAction = () => scrollToStep(2);
+    } else if (state.activeStep === 2) {
+      ctaText = 'Pay & Confirm →';
+      ctaAction = () => scrollToStep(3);
+    } else if (state.activeStep === 3) {
+      ctaText = 'Back to Calendar ↑';
+      ctaAction = () => scrollToStep(2);
+    }
+
+    mobileBarHost.appendChild(
+      el('div', { className: 'mobile-booking-bar-inner' }, [
+        el('div', { className: 'mobile-booking-bar-meta' }, [
+          el('span', { className: 'mobile-booking-bar-title', text: svcName }),
+          el('span', { className: 'mobile-booking-bar-fee', text: svcFee }),
+        ]),
+        el('button', {
+          type: 'button',
+          className: 'btn btn-primary btn-sm mobile-booking-bar-cta',
+          text: ctaText,
+          onClick: ctaAction,
+        }),
+      ])
+    );
+  }
 
   function renderServiceStrip() {
     serviceStripHost.replaceChildren();
@@ -268,16 +407,20 @@ export function renderScheduleView(ctx) {
               state.service = svc;
               renderServiceStrip();
               renderPaymentPanel();
+              renderMobileBar();
             },
           },
           [
             el('div', {}, [
               el('div', { className: 'service-meta-row mb-sm' }, [
-                el('span', { className: 'badge badge-accent', text: durationLabel }),
+                el('span', {
+                  className: selected ? 'badge badge-selected' : 'badge badge-accent',
+                  text: selected ? `✓ Selected · ${durationLabel}` : durationLabel,
+                }),
                 el('span', { className: 'service-fee', text: svc.fee_display }),
               ]),
               el('h3', { text: svc.name }),
-              el('p', { text: svc.description }),
+              el('p', { className: 'booking-service-desc', text: svc.description }),
             ]),
           ]
         )
@@ -293,17 +436,24 @@ export function renderScheduleView(ctx) {
         ? '1 hr 15 min'
         : `${state.service.duration_minutes} min`
       : '';
+    const upiPayUrl = buildUpiPayUrl({
+      upiId: gpayUpiId,
+      payeeName: profile.gpay_payee_name || profile.practice_name,
+      amountInr: extractInrAmount(state.service?.fee_display),
+      note: state.service ? `${state.service.name} - Nymphaea Mind` : 'Nymphaea Mind Session',
+    });
 
     const gpayInfoCol = el('div', {}, [
       el('div', { className: 'summary-therapist-row mb-md' }, [
         el('img', {
-          src: '/assets/nilofer-portrait.jpg',
+          src: assetUrl('assets/nilofer-portrait.jpg'),
           alt: `Portrait of ${profile.practitioner_name}`,
           className: 'summary-therapist-avatar',
           width: '48',
           height: '48',
         }),
         el('div', {}, [
+          el('span', { className: 'eyebrow', text: 'Step 3 · Payment Confirmation' }),
           el('h2', { className: 'gpay-panel-title', text: 'Confirm via Google Pay (GPay)' }),
           el('p', { className: 'form-hint', text: `${profile.practitioner_name} · ${profile.credentials}` }),
         ]),
@@ -311,7 +461,7 @@ export function renderScheduleView(ctx) {
       el('div', { className: 'gpay-card' }, [
         el('div', { className: 'gpay-card-header' }, [
           el('div', {}, [
-            el('span', { className: 'badge badge-accent', text: 'Google Pay (GPay) Only' }),
+            el('span', { className: 'badge badge-accent', text: 'INR (GPay) & USD Placeholder' }),
             el('h3', {
               className: 'mt-sm',
               text: state.service ? `${state.service.name} (${durationLabel})` : 'Select a session above',
@@ -319,6 +469,22 @@ export function renderScheduleView(ctx) {
           ]),
           el('span', { className: 'gpay-amount', text: state.service?.fee_display || '—' }),
         ]),
+        upiPayUrl
+          ? el('div', { className: 'gpay-mobile-quick-actions mt-md' }, [
+              el(
+                'a',
+                {
+                  href: upiPayUrl,
+                  className: 'btn btn-primary btn-full gpay-upi-deeplink',
+                },
+                ['Open Google Pay / UPI App ', svgIcon('external', 15)]
+              ),
+              el('p', {
+                className: 'form-hint mt-xs',
+                text: 'On mobile? Tap above to pay directly in GPay / UPI, or scan the QR below.',
+              }),
+            ])
+          : null,
         el('div', { className: 'gpay-qr-wrap mt-md' }, [
           el(
             'button',
@@ -330,7 +496,7 @@ export function renderScheduleView(ctx) {
             },
             [
               el('img', {
-                src: '/assets/gpay-qr.png',
+                src: assetUrl('assets/gpay-qr.png'),
                 alt: 'Google Pay (GPay) QR code to pay session fee',
                 className: 'gpay-qr-img',
               }),
@@ -385,14 +551,20 @@ export function renderScheduleView(ctx) {
           ]),
           el('p', {
             className: 'form-hint mt-sm',
-            text: 'Your Google Pay (GPay) reference has been recorded. If you haven’t picked your time slot yet, select one on the Google Calendar above. Your session is finalized once payment receipt is verified.',
+            text: sub.staticMode
+              ? 'Please save this reference code and GPay Transaction ID. Make sure you also select your preferred slot in the Google Calendar above so your Google Meet invite is sent.'
+              : 'Your Google Pay (GPay) reference has been recorded. If you haven’t picked your time slot yet, select one on the Google Calendar above. Your session is finalized once payment receipt is verified.',
           }),
           el('div', { className: 'btn-row mt-md' }, [
             el('button', {
               type: 'button',
               className: 'btn btn-secondary btn-sm',
-              text: 'Copy GPay ID',
-              onClick: () => copyToClipboard(sub.gpayTransactionId, 'GPay Transaction ID copied!'),
+              text: 'Copy Reference',
+              onClick: () =>
+                copyToClipboard(
+                  `${sub.paymentCode} (GPay ID: ${sub.gpayTransactionId})`,
+                  'Booking reference copied!'
+                ),
             }),
             el('button', {
               type: 'button',
@@ -401,6 +573,8 @@ export function renderScheduleView(ctx) {
               onClick: () => {
                 state.paymentSubmission = null;
                 state.form.gpayTransactionId = '';
+                renderStepNav();
+                renderMobileBar();
                 renderPaymentPanel();
               },
             }),
@@ -464,6 +638,8 @@ export function renderScheduleView(ctx) {
           state.error = err.message || 'Could not record your Google Pay payment reference.';
         } finally {
           state.submitting = false;
+          renderStepNav();
+          renderMobileBar();
           renderPaymentPanel();
         }
       },
@@ -491,6 +667,7 @@ export function renderScheduleView(ctx) {
           el('input', {
             id: 'gpay-phone',
             type: 'tel',
+            inputmode: 'tel',
             className: 'input',
             required: true,
             placeholder: '+91 98765 43210',
@@ -506,6 +683,7 @@ export function renderScheduleView(ctx) {
           el('input', {
             id: 'gpay-email',
             type: 'email',
+            inputmode: 'email',
             className: 'input',
             required: true,
             autocomplete: 'email',
@@ -528,6 +706,7 @@ export function renderScheduleView(ctx) {
             required: true,
             minlength: '6',
             maxlength: '80',
+            autocomplete: 'off',
             placeholder: 'e.g., 432198765432',
             value: state.form.gpayTransactionId,
             onInput: (e) => {
@@ -616,12 +795,28 @@ export function renderScheduleView(ctx) {
     ])
   );
 
-  container.appendChild(serviceStripHost);
+  container.appendChild(stepNavHost);
+  container.appendChild(serviceSectionHost);
 
-  const calendarCard = el('div', { className: 'surface-card gcal-embed-card' }, [
+  const calendarCard = el('div', { id: 'booking-step-calendar', className: 'surface-card gcal-embed-card booking-step-anchor' }, [
     el('div', { className: 'service-meta-row mb-sm' }, [
-      el('h2', { text: 'Live Google Calendar Availability' }),
-      el('span', { className: 'badge badge-accent', text: 'Online · Google Meet' }),
+      el('div', {}, [
+        el('span', { className: 'eyebrow', text: 'Step 2 · Live Availability' }),
+        el('h2', { text: 'Live Google Calendar Availability' }),
+      ]),
+      el('div', { className: 'gcal-header-actions' }, [
+        el('span', { className: 'badge badge-accent', text: 'Online · Google Meet' }),
+        el(
+          'a',
+          {
+            href: publicCalUrl,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            className: 'btn btn-secondary btn-sm gcal-fullscreen-btn',
+          },
+          ['Full-Screen Calendar ', svgIcon('external', 14)]
+        ),
+      ]),
     ]),
     el('div', { className: 'gcal-status-banner mb-md' }, [
       svgIcon('calendar', 16),
@@ -630,15 +825,21 @@ export function renderScheduleView(ctx) {
       }),
     ]),
     el('div', { className: 'gcal-embed-shell' }, [gcalIframe]),
-    el('div', { className: 'surface-card-soft mt-md btn-row btn-row-between' }, [
+    el('div', { className: 'surface-card-soft mt-md btn-row btn-row-between gcal-footer-bar' }, [
       el('div', {}, [
-        el('strong', { text: 'Prefer another time or opening in a new tab?' }),
+        el('strong', { text: 'Picked your time slot, or prefer opening in a new tab?' }),
         el('p', {
           className: 'form-hint',
-          text: `Open Google Calendar directly or share preferred times with ${profile.display_name}.`,
+          text: `Continue to GPay confirmation below, open Google Calendar full-screen, or request another time with ${profile.display_name}.`,
         }),
       ]),
       el('div', { className: 'btn-row' }, [
+        el('button', {
+          type: 'button',
+          className: 'btn btn-primary btn-sm',
+          text: 'Next: Pay & Confirm ↓',
+          onClick: () => scrollToStep(3),
+        }),
         el(
           'a',
           {
@@ -664,9 +865,41 @@ export function renderScheduleView(ctx) {
     paymentPanelHost,
   ]);
   container.appendChild(splitLayout);
+  root.appendChild(mobileBarHost);
 
+  renderStepNav();
   renderServiceStrip();
   renderPaymentPanel();
+  renderMobileBar();
 
-  return { node: root };
+  // Track active booking section smoothly while scrolling
+  let observer = null;
+  if (typeof window.IntersectionObserver === 'function') {
+    observer = new window.IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const id = entry.target.id;
+          const nextStep =
+            id === 'booking-step-session' ? 1 : id === 'booking-step-calendar' ? 2 : 3;
+          if (state.activeStep !== nextStep) {
+            state.activeStep = nextStep;
+            renderStepNav();
+            renderMobileBar();
+          }
+        }
+      },
+      { rootMargin: '-25% 0px -55% 0px', threshold: 0 }
+    );
+    observer.observe(serviceSectionHost);
+    observer.observe(calendarCard);
+    observer.observe(paymentPanelHost);
+  }
+
+  return {
+    node: root,
+    cleanup: () => {
+      if (observer) observer.disconnect();
+    },
+  };
 }

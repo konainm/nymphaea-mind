@@ -503,7 +503,7 @@ class NymphaeaMindTestSuite(unittest.TestCase):
         )
         self.assertEqual(st_in, 200)
 
-        # Verify /api/practice exposes spec doc content (Rupees only, Google Meet only, zero international/USD) and zero secrets
+        # Verify /api/practice exposes spec doc content (INR & USD placeholder rates, Google Meet only) and zero secrets
         st_p, pdata, _, _ = prac.request("GET", "/api/practice")
         self.assertEqual(st_p, 200)
         self.assertEqual(pdata["profile"]["practitioner_name"], "Nilofer Zafar")
@@ -511,12 +511,12 @@ class NymphaeaMindTestSuite(unittest.TestCase):
         self.assertEqual(len(pdata["profile"]["faqs"]), 12)
         self.assertGreaterEqual(len(pdata["services"]), 3)
         for svc in pdata["services"]:
-            self.assertNotIn("$", svc["fee_display"])
+            self.assertIn("₹", svc["fee_display"])
+            self.assertIn("$", svc["fee_display"])
             self.assertEqual(svc["allows_in_person"], 0)
         pub_dump = json.dumps(pdata)
         self.assertNotIn("credentials_enc", pub_dump)
-        self.assertNotIn("international", pub_dump.lower())
-        self.assertNotIn("$", pub_dump)
+        self.assertIn("$145", pub_dump)
 
         # Mock Google Calendar API transport
         recorded_calls: list[tuple[str, str, dict]] = []

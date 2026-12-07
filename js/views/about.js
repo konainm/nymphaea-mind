@@ -1,3 +1,4 @@
+import { assetUrl } from '../static-data.js';
 import { el, safeHttpsUrl, svgIcon } from '../ui.js';
 
 export function renderAboutView(ctx) {
@@ -15,7 +16,7 @@ export function renderAboutView(ctx) {
         el('div', { className: 'nilofer-feature-grid' }, [
           el('div', { className: 'practice-photo-frame' }, [
             el('img', {
-              src: '/assets/nilofer-portrait.jpg',
+              src: assetUrl('assets/nilofer-portrait.jpg'),
               alt: `Portrait of ${profile.practitioner_name}, ${profile.credentials}`,
               className: 'practice-photo',
             }),

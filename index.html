@@ -10,9 +10,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap">
-  <link rel="icon" type="image/jpeg" href="/assets/emblem.jpg">
-  <link rel="stylesheet" href="/css/styles.css?v=20261127i">
-  <script src="/js/theme-init.js"></script>
+  <link rel="icon" type="image/jpeg" href="./assets/emblem.jpg">
+  <link rel="stylesheet" href="./css/styles.css?v=20261207a">
+  <script src="./js/theme-init.js"></script>
 </head>
 
 <body>
@@ -20,8 +20,8 @@
 
   <header class="site-header" id="site-header">
     <div class="container header-inner">
-      <a href="/" class="brand-link" data-nav="/">
-        <img src="/assets/emblem.jpg" alt="Nymphaea Mind water lily emblem" class="brand-emblem" width="40" height="40">
+      <a href="./" class="brand-link" data-nav="/">
+        <img src="./assets/emblem.jpg" alt="Nymphaea Mind water lily emblem" class="brand-emblem" width="40" height="40">
         <span class="brand-text">
           <span class="brand-title">Nymphaea Mind</span>
           <span class="brand-sub">Private Therapy Practice</span>
@@ -36,9 +36,10 @@
 
       <nav class="primary-nav" id="primary-nav" aria-label="Main Navigation">
         <ul class="nav-list">
-          <li><a href="/" class="nav-link" data-nav="/">Home</a></li>
-          <li><a href="/about" class="nav-link" data-nav="/about">Meet Nilofer</a></li>
-          <li><a href="/mindfulness" class="nav-link" data-nav="/mindfulness">Mindfulness Extras</a></li>
+          <li><a href="./" class="nav-link" data-nav="/">Home</a></li>
+          <li><a href="./about" class="nav-link" data-nav="/about">Meet Nilofer</a></li>
+          <li><a href="./mindfulness" class="nav-link" data-nav="/mindfulness">Mindfulness Extras</a></li>
+          <li class="nav-mobile-cta"><a href="./schedule" class="btn btn-primary btn-full" data-nav="/schedule">Book a Session</a></li>
         </ul>
       </nav>
 
@@ -46,7 +47,7 @@
         <button type="button" class="icon-btn" id="theme-toggle" aria-label="Switch color theme" title="Switch theme">
           <span id="theme-toggle-icon" aria-hidden="true"></span>
         </button>
-        <a href="/schedule" class="btn btn-primary btn-sm" data-nav="/schedule">Book Session</a>
+        <a href="./schedule" class="btn btn-primary btn-sm header-book-btn" data-nav="/schedule">Book Session</a>
       </div>
     </div>
   </header>
@@ -54,7 +55,7 @@
   <main id="main-content" class="main-content" tabindex="-1">
     <div class="container loading-shell" id="app-root" aria-live="polite">
       <div class="loading-card">
-        <img src="/assets/emblem.jpg" alt="" class="loading-emblem" width="56" height="56">
+        <img src="./assets/emblem.jpg" alt="" class="loading-emblem" width="56" height="56">
         <p>Preparing your calm space…</p>
       </div>
     </div>
@@ -64,7 +65,7 @@
     <div class="container footer-grid">
       <div class="footer-brand">
         <div class="footer-brand-row">
-          <img src="/assets/emblem.jpg" alt="Nymphaea Mind emblem" class="brand-emblem" width="36" height="36">
+          <img src="./assets/emblem.jpg" alt="Nymphaea Mind emblem" class="brand-emblem" width="36" height="36">
           <div>
             <strong class="footer-title">Nymphaea Mind</strong>
             <p class="footer-tagline">Nilofer's Private Mental Health Practice</p>
@@ -78,16 +79,16 @@
       <div class="footer-col">
         <h2 class="footer-heading">Practice</h2>
         <ul class="footer-links">
-          <li><a href="/" data-nav="/">What is Nymphaea Mind</a></li>
-          <li><a href="/about" data-nav="/about">Meet Nilofer</a></li>
-          <li><a href="/schedule" data-nav="/schedule">Schedule Therapy</a></li>
+          <li><a href="./" data-nav="/">What is Nymphaea Mind</a></li>
+          <li><a href="./about" data-nav="/about">Meet Nilofer</a></li>
+          <li><a href="./schedule" data-nav="/schedule">Schedule Therapy</a></li>
         </ul>
       </div>
 
       <div class="footer-col">
         <h2 class="footer-heading">Support &amp; Extras</h2>
         <ul class="footer-links">
-          <li><a href="/mindfulness" data-nav="/mindfulness">Mindfulness &amp; Grounding Extras</a></li>
+          <li><a href="./mindfulness" data-nav="/mindfulness">Mindfulness &amp; Grounding Extras</a></li>
           <li><a id="footer-linkedin-link" href="https://www.linkedin.com/in/nilofer-z-825605184/" target="_blank" rel="noopener noreferrer">Nilofer on LinkedIn ↗</a></li>
         </ul>
       </div>
@@ -118,7 +119,7 @@
   <!-- Accessible Live Toast Region -->
   <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
 
-  <script type="module" src="/js/app.js?v=20261127i"></script>
+  <script type="module" src="./js/app.js?v=20261207a"></script>
 </body>
 
 </html>

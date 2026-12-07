@@ -132,8 +132,8 @@ DEFAULT_PROFILE: dict[str, Any] = {
         },
     ],
     "session_fee_note": (
-        "All session fees are displayed transparently in Indian Rupees (₹) before booking. "
-        "Payments are accepted exclusively via Google Pay (GPay)."
+        "All session fees are displayed transparently in Indian Rupees (₹) and USD ($) before booking. "
+        "Payments for Indian clients are accepted via Google Pay (GPay); USD placeholder rates are listed for international reference."
     ),
     "gpay_upi_id": "konain008@okicici",
     "gpay_payee_name": "Nilofer Zafar — Nymphaea Mind",
@@ -248,7 +248,7 @@ DEFAULT_PROFILE: dict[str, Any] = {
         },
         {
             "q": "How much does therapy cost, and how do I pay?",
-            "a": "The exact session fee in Rupees (₹) is shown transparently in the Services section and before you book. Payments are accepted via Google Pay (GPay). Once you submit your GPay Transaction ID, the live Google Calendar schedule unlocks to choose your slot, and your booking is confirmed upon payment receipt.",
+            "a": "The exact session fee in Rupees (₹) and USD ($) is shown transparently in the Services section and before you book. Payments are accepted via Google Pay (GPay). Once you submit your GPay Transaction ID, your payment reference is recorded and your booking is confirmed upon payment receipt.",
         },
         {
             "q": "What is the cancellation and rescheduling policy?",
@@ -278,7 +278,7 @@ DEFAULT_SERVICES: list[dict[str, Any]] = [
         "slug": "individual-therapy",
         "name": "Individual Therapy",
         "duration_minutes": 50,
-        "fee_display": "₹2,000 · 50 min",
+        "fee_display": "₹2,000 / $145 · 50 min",
         "description": (
             "One-on-one 50-minute online psychotherapy via Google Meet tailored to anxiety, "
             "depression, relationship concerns, self-esteem, life transitions, grief, trauma, "
@@ -293,7 +293,7 @@ DEFAULT_SERVICES: list[dict[str, Any]] = [
         "slug": "couples-therapy",
         "name": "Couples Therapy",
         "duration_minutes": 75,
-        "fee_display": "₹3,000 · 1 hr 15 min",
+        "fee_display": "₹3,000 / $215 · 1 hr 15 min",
         "description": (
             "Dedicated 1 hour 15 minute online relational therapy via Google Meet for partners "
             "navigating communication cycles, attachment patterns, trust, transitions, or "
@@ -308,7 +308,7 @@ DEFAULT_SERVICES: list[dict[str, Any]] = [
         "slug": "supervision-session",
         "name": "Supervision Session (1-on-1)",
         "duration_minutes": 50,
-        "fee_display": "₹1,800 · 50 min",
+        "fee_display": "₹1,800 / $165 · 50 min",
         "description": (
             "Individual online clinical supervision via Google Meet for early-career therapists "
             "focusing on case formulation, ethical decision-making, therapeutic presence, and "

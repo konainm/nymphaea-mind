@@ -2180,8 +2180,10 @@ p:last-child {
     height: 42px;
   }
 
-  .header-actions .btn-primary {
-    display: none;
+  .header-actions .header-book-btn {
+    padding: 8px 12px;
+    font-size: 0.78rem;
+    min-height: 38px;
   }
 
   .user-pill {
@@ -2624,8 +2626,8 @@ p:last-child {
 
 @media (max-width: 900px) {
   .gcal-embed-frame {
-    min-height: 780px;
-    height: 780px;
+    min-height: 620px;
+    height: clamp(560px, 72dvh, 720px);
   }
 }
 
@@ -2633,6 +2635,287 @@ p:last-child {
   .gpay-full-grid {
     grid-template-columns: 1fr;
     gap: 20px;
+  }
+}
+
+/* ---- Site-Wide Mobile Overflow Guard & Nav CTA ---- */
+
+html,
+body {
+  overflow-x: clip;
+}
+
+.nav-mobile-cta {
+  display: none;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 1120px) {
+  .nav-mobile-cta {
+    display: block;
+  }
+}
+
+/* ---- Guided Booking Stepper & Mobile-First Booking Flow ---- */
+
+.booking-step-anchor {
+  scroll-margin-top: calc(var(--header-height) + 66px);
+}
+
+.booking-step-nav {
+  position: sticky;
+  top: var(--header-height);
+  z-index: 40;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px;
+  margin: 0 0 22px;
+  background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+}
+
+.booking-step-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition), border-color var(--transition);
+}
+
+.booking-step-pill:hover {
+  background: var(--bg-tint);
+  color: var(--ink);
+}
+
+.booking-step-pill.active {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+
+.booking-step-pill.done:not(.active) {
+  background: var(--bg-tint);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+}
+
+.booking-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  flex-shrink: 0;
+}
+
+.booking-step-pill.active .booking-step-num {
+  background: color-mix(in srgb, var(--accent-ink) 22%, transparent);
+}
+
+.badge-selected {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+
+.gcal-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.gpay-mobile-quick-actions {
+  display: none;
+}
+
+.mt-xs {
+  margin-top: 6px;
+}
+
+.mobile-booking-bar {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .view-schedule {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+
+  .booking-step-nav {
+    gap: 6px;
+    padding: 8px;
+    margin-bottom: 16px;
+  }
+
+  .booking-step-pill {
+    padding: 7px 6px;
+    gap: 5px;
+    font-size: 0.78rem;
+    min-height: 40px;
+  }
+
+  .booking-step-num {
+    width: 20px;
+    height: 20px;
+    font-size: 0.7rem;
+  }
+
+  .booking-service-grid {
+    gap: 12px;
+  }
+
+  .booking-service-grid .service-card {
+    padding: 16px;
+  }
+
+  .booking-service-desc {
+    font-size: 0.88rem;
+    line-height: 1.45;
+  }
+
+  .service-meta-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .service-fee {
+    font-size: 0.88rem;
+  }
+
+  .gcal-header-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .gcal-embed-frame {
+    min-height: 520px;
+    height: clamp(500px, 70dvh, 660px);
+  }
+
+  .gcal-footer-bar .btn-row {
+    width: 100%;
+  }
+
+  .gcal-footer-bar .btn-row > .btn,
+  .gcal-footer-bar .btn-row > a.btn {
+    flex: 1 1 100%;
+  }
+
+  .gpay-mobile-quick-actions {
+    display: block;
+  }
+
+  .gpay-amount {
+    font-size: 1.38rem;
+  }
+
+  .gpay-qr-img {
+    max-width: 196px;
+  }
+
+  .gpay-handle-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .gpay-handle-row .btn {
+    width: 100%;
+  }
+
+  .view-schedule .input,
+  .view-schedule .textarea {
+    min-height: 46px;
+    font-size: 1rem;
+  }
+
+  .view-schedule .checkbox-row {
+    align-items: flex-start;
+    gap: 12px;
+    padding: 6px 0;
+  }
+
+  .view-schedule .checkbox-row input[type="checkbox"] {
+    width: 22px;
+    height: 22px;
+    min-width: 22px;
+    margin-top: 1px;
+  }
+
+  .mobile-booking-bar {
+    display: block;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 60;
+    background: color-mix(in srgb, var(--bg-elevated) 95%, transparent);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-top: 1px solid var(--border);
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.08);
+    padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+  }
+
+  .mobile-booking-bar-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    max-width: 760px;
+    margin: 0 auto;
+  }
+
+  .mobile-booking-bar-meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .mobile-booking-bar-title {
+    font-weight: 700;
+    font-size: 0.88rem;
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mobile-booking-bar-fee {
+    font-size: 0.78rem;
+    color: var(--accent);
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mobile-booking-bar-cta {
+    flex-shrink: 0;
+    white-space: nowrap;
+    min-height: 42px;
+    padding: 8px 14px;
   }
 }
 
@@ -2645,10 +2928,16 @@ p:last-child {
     flex-direction: column;
     gap: 10px;
   }
+}
 
-  .gcal-embed-frame {
-    min-height: 920px;
-    height: 920px;
+@media (max-width: 420px) {
+  .booking-step-label {
+    font-size: 0.74rem;
+  }
+
+  .header-actions .header-book-btn {
+    padding: 7px 10px;
+    font-size: 0.74rem;
   }
 }
 

@@ -1,9 +1,13 @@
-import { fetchPractice, fetchSessionState } from './api.js?v=20261127d';
-import { el, showToast, svgIcon } from './ui.js?v=20261127d';
-import { renderAboutView } from './views/about.js?v=20261127d';
-import { renderHomeView } from './views/home.js?v=20261127d';
-import { renderMindfulnessView } from './views/mindfulness.js?v=20261127d';
-import { renderScheduleView } from './views/schedule.js?v=20261127i';
+import { fetchPractice, fetchSessionState } from './api.js?v=20261207a';
+import { getBasePath } from './static-data.js?v=20261207a';
+import { el, showToast, svgIcon } from './ui.js?v=20261207a';
+import { renderAboutView } from './views/about.js?v=20261207a';
+import { renderHomeView } from './views/home.js?v=20261207a';
+import { renderMindfulnessView } from './views/mindfulness.js?v=20261207a';
+import { renderScheduleView } from './views/schedule.js?v=20261207a';
+
+const BASE_PATH = getBasePath();
+const BASE_PREFIX = BASE_PATH === '/' ? '' : BASE_PATH.replace(/\/+$/, '');
 
 const ROUTES = {
   '/': { title: 'Nymphaea Mind — Private Therapy Practice & Scheduling', render: renderHomeView },
@@ -17,8 +21,23 @@ const appState = {
   activeCleanup: null,
 };
 
+function stripBasePath(pathname) {
+  const raw = pathname || '/';
+  if (BASE_PREFIX && (raw === BASE_PREFIX || raw.startsWith(`${BASE_PREFIX}/`))) {
+    return raw.slice(BASE_PREFIX.length) || '/';
+  }
+  return raw;
+}
+
+function toPublicUrl(routePath) {
+  const normalized = normalizePath(routePath);
+  if (!BASE_PREFIX) return normalized;
+  return normalized === '/' ? BASE_PATH : `${BASE_PREFIX}${normalized}`;
+}
+
 function normalizePath(pathname) {
-  const clean = (pathname || '/').replace(/\/+$/, '') || '/';
+  const stripped = stripBasePath(pathname);
+  const clean = (stripped || '/').replace(/\/+$/, '') || '/';
   return ROUTES[clean] ? clean : '/';
 }
 
@@ -144,10 +163,22 @@ function renderRoute(pathname, routeParams = {}) {
 
 function navigate(path, routeParams = {}) {
   const target = normalizePath(path);
-  if (window.location.pathname !== target) {
-    window.history.pushState({ path: target }, '', target);
+  const publicUrl = toPublicUrl(target);
+  if (window.location.pathname !== publicUrl) {
+    window.history.pushState({ path: target }, '', publicUrl);
   }
   renderRoute(target, routeParams);
+}
+
+function resolveInitialRoute() {
+  const params = new URLSearchParams(window.location.search);
+  const redirected = params.get('p');
+  if (redirected) {
+    const clean = normalizePath(redirected);
+    window.history.replaceState({ path: clean }, '', toPublicUrl(clean));
+    return clean;
+  }
+  return normalizePath(window.location.pathname);
 }
 
 function bindGlobalNavLinks() {
@@ -177,7 +208,7 @@ async function bootstrap() {
     ]);
     appState.practice = practiceData;
     updateFooterMetadata();
-    renderRoute(window.location.pathname);
+    renderRoute(resolveInitialRoute());
   } catch (err) {
     const root = document.getElementById('app-root');
     if (root) {

@@ -1,4 +1,5 @@
 import { fetchNextAvailability } from '../api.js';
+import { assetUrl } from '../static-data.js';
 import { el, formatShortDate, getBrowserTimezone, safeHttpsUrl, svgIcon } from '../ui.js';
 
 export function renderHomeView(ctx) {
@@ -63,7 +64,7 @@ export function renderHomeView(ctx) {
       el('div', { className: 'hero-visual' }, [
         el('div', { className: 'hero-image-frame' }, [
           el('img', {
-            src: '/assets/hero-sanctuary.jpg',
+            src: assetUrl('assets/hero-sanctuary.jpg'),
             alt: 'Calm morning pond with ivory water lilies reflecting gentle light',
             className: 'hero-image',
           }),
@@ -196,7 +197,7 @@ export function renderHomeView(ctx) {
         el('div', { className: 'surface-card nilofer-feature-grid' }, [
           el('div', { className: 'practice-photo-frame' }, [
             el('img', {
-              src: '/assets/nilofer-portrait.jpg',
+              src: assetUrl('assets/nilofer-portrait.jpg'),
               alt: `Portrait of ${profile.practitioner_name}, Psychotherapist`,
               className: 'practice-photo',
             }),
@@ -317,7 +318,7 @@ export function renderHomeView(ctx) {
 
   // ---- How 4-Step GPay + Live Google Calendar Booking Works ----
   const flowSteps = [
-    { n: '01', title: 'Select Session', desc: 'Choose Individual (50 min), Couples (1 hr 15 min), or 1-on-1 Supervision with transparent Rupee fees.' },
+    { n: '01', title: 'Select Session', desc: 'Choose Individual (50 min), Couples (1 hr 15 min), or 1-on-1 Supervision with transparent INR & USD fees.' },
     { n: '02', title: 'Confidentiality & Policy', desc: 'Review the confidentiality document, ethical limits, and 24-hour rescheduling policy before proceeding.' },
     { n: '03', title: 'Pay via Google Pay (GPay)', desc: 'Complete your GPay transfer and submit your GPay Transaction ID so your payment can be verified.' },
     { n: '04', title: 'Book Live on Google Calendar', desc: 'Pick an open slot directly on Nilofer’s live Google Calendar and receive your Google Meet invite automatically.' },
